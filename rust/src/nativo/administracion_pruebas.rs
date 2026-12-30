@@ -2142,6 +2142,40 @@ async fn rutas_finales_documentos_clinica_vicky_e_infraestructura_en_postgresql(
         let antigua=web("POST",ruta_imp,&sesion,json!({"xml_retencion":xml_anterior}),200)["data"]["id"].as_u64().unwrap();
         assert_eq!(db.exec_first::<u64,_>("SELECT total FROM com_documentos WHERE id=?",(antigua,)).unwrap(),Some(100));
 
+        let vicky = "/asistente/vicky";
+        let diagnostico = |sesion: &str, tema, status| web("POST", vicky, sesion, json!({"diagnostico":tema}), status);
+        let sano = diagnostico(&sesion, "contabilidad", 200);
+        assert_eq!(sano["control"], json!({"inconsistentes":0,"sin_asiento":0}));
+        let sin_partidas = insertar_id(&mut db,
+            "INSERT INTO co_asientos(id_empresa,id_periodo,numero,fecha,concepto,total) VALUES (?,?,900,?,'Asiento sin partidas',1000)",
+            (propia,periodo,&hoy)).unwrap();
+        let sin_asiento = insertar_id(&mut db,
+            "INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_cliente,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'ventas','documentos','001-001-000009000',?,'Venta pendiente del diario',?,100,0,100)",
+            (propia,matriz,cliente,&hoy)).unwrap();
+        let revision = diagnostico(&sesion, "contabilidad", 200);
+        assert_eq!(revision["control"], json!({"inconsistentes":1,"sin_asiento":1}));
+        assert!(revision["respuesta"].as_str().unwrap().contains("N.º 900"));
+        assert!(revision["respuesta"].as_str().unwrap().contains("Ventas (1)"));
+        let auditoria_ajena = web("POST", vicky, &externa, json!({"diagnostico":"contabilidad","id_empresa":propia}),200);
+        assert_eq!(auditoria_ajena["control"], json!({"inconsistentes":0,"sin_asiento":0}));
+        diagnostico(&restringida, "contabilidad", 403);
+        diagnostico(&restringida, "emision", 403);
+        diagnostico(&sesion, "otro", 422);
+        db.exec_drop("DELETE FROM co_asientos WHERE id_empresa=? AND id=?", (propia,sin_partidas)).unwrap();
+        db.exec_drop("DELETE FROM com_documentos WHERE id_empresa=? AND id=?", (propia,sin_asiento)).unwrap();
+
+        let emision = diagnostico(&sesion, "emision", 200);
+        let pendientes = emision["pendientes"].to_string();
+        assert!(pendientes.contains("punto de emisión") && pendientes.contains("firma electrónica") && pendientes.contains("tarifa activa y vigente"));
+        assert!(pendientes.contains("integración contable") && !pendientes.contains("período contable"));
+        db.exec_drop("UPDATE erp_sucursales SET establecimiento_sri='001',punto_emision_sri='001' WHERE id_empresa=? AND id=?", (propia,matriz)).unwrap();
+        db.exec_drop("INSERT INTO erp_parametros_fiscales (id_empresa,concepto,codigo,nombre,unidad,valor,vigente_desde,activo)
+            VALUES (?,'iva','IVA-001','IVA general','porcentaje',15,?,TRUE)", (propia,&hoy)).unwrap();
+        let pendientes = diagnostico(&sesion, "emision", 200)["pendientes"].to_string();
+        assert!(!pendientes.contains("punto de emisión") && !pendientes.contains("tarifa activa y vigente"));
+        let pendientes_ajenos = diagnostico(&externa, "emision", 200)["pendientes"].to_string();
+        assert!(pendientes_ajenos.contains("punto de emisión") && pendientes_ajenos.contains("tarifa activa y vigente"));
+
         let guia=web("POST","/asistente/vicky",&sesion,json!({"pregunta":"Cómo funciona contabilidad"}),200);
         let consulta_id=guia["consulta_id"].as_str().unwrap();
         let valoracion=json!({"consulta_id":consulta_id,"valoracion":"needs_review","confirmada":true,"correccion":{"step":"journal_entry","relation":"before","relatedStep":"ledger"}});
@@ -3761,6 +3795,109 @@ async fn panel_y_tributario_en_postgresql() {
         assert!(csv.contains("Liquidaciones de compra;Vigente;4;131.50;16.50;148.00"));
         assert!(csv.contains("Importe neto;;;;;244.00"));
         assert!(fallos.is_empty(),"{fallos:?}");
+    }).await.unwrap();
+    servidor.abort();
+}
+
+#[tokio::test]
+#[ignore = "requiere PostgreSQL local descartable aitrol_pruebas y el cliente Inertia compilado"]
+async fn listados_inertia_respetan_empresa_permisos_y_escrituras() {
+    let perfil = std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap();
+    let valores = leer_perfil(Path::new(&perfil)).unwrap();
+    assert_eq!(valores["DB_HOST"], "127.0.0.1");
+    assert_eq!(valores["DB_DATABASE"], "aitrol_pruebas");
+    let mut estado = pruebas::estado_prueba();
+    estado.base = configurar_base(&valores).unwrap();
+    let mut db = Conexion::abrir(estado.base.clone()).unwrap();
+    let (admin, externo, lector, _) = crate::modulos::rrhh::pruebas::datos(&mut db);
+    let (hoy, _) = infraestructura::fecha(&mut db).unwrap();
+    let (empresa, sucursal): (u64, u64) = db.exec_first(
+        "SELECT u.id_empresa,s.id FROM users u JOIN erp_sucursales s ON s.id_empresa=u.id_empresa WHERE u.id=? AND s.codigo='PRINCIPAL'",
+        (admin,),
+    ).unwrap().unwrap();
+    estado.piloto = configuracion::formularios::Piloto::leer(&estado.raiz_proyecto, &|k| match k {
+        "INERTIA_ENABLED" | "INERTIA_RRHH" | "INERTIA_INVENTARIOS" | "INERTIA_COMPRAS"
+        | "INERTIA_VENTAS" | "INERTIA_CAJA_BANCOS" => "true".into(),
+        "INERTIA_EMPRESAS_IDS" => empresa.to_string(),
+        _ => String::new(),
+    });
+    let cookie = |id| {
+        emitir_sesion(&estado, &HeaderMap::new(), id, false).headers()[header::SET_COOKIE]
+            .to_str().unwrap().split(';').next().unwrap().to_owned()
+    };
+    let (propia, ajena, lectura) = (cookie(admin), cookie(externo), cookie(lector));
+    let base = estado.base.clone();
+    drop(db);
+    let app = Router::new()
+        .route("/configuraciones/contexto-operativo", post(panel::http::contexto))
+        .merge(crate::modulos::rrhh::rutas())
+        .merge(crate::modulos::comercial::http::rutas())
+        .merge(crate::modulos::inventarios::rutas())
+        .with_state(estado);
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let direccion = socket.local_addr().unwrap();
+    let servidor = tokio::spawn(async move { axum::serve(socket, app).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let visita = "X-Inertia: true\r\nX-Requested-With: XMLHttpRequest\r\n";
+        let fragmento = "X-Aitrol-Fragmento: contenido\r\nX-Requested-With: XMLHttpRequest\r\n";
+        let pedir = |ruta: &str, sesion: &str, extra: &str, cuerpo: &str, codigo: u16| {
+            let mut tcp = std::net::TcpStream::connect(direccion).unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            let metodo = if cuerpo.is_empty() { "GET" } else { "POST" };
+            write!(tcp, "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:8083\r\nOrigin: http://127.0.0.1:8083\r\nCookie: {sesion}\r\n{extra}Accept: text/html\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}", cuerpo.len()).unwrap();
+            let mut bytes = Vec::new();
+            tcp.read_to_end(&mut bytes).unwrap();
+            let respuesta = String::from_utf8(bytes).unwrap();
+            assert!(respuesta.starts_with(&format!("HTTP/1.1 {codigo} ")), "{metodo} {ruta} esperado {codigo}: {:.240}", respuesta);
+            respuesta
+        };
+        for sesion in [&propia, &lectura] {
+            pedir("/configuraciones/contexto-operativo", sesion, "", &format!("id_sucursal={sucursal}"), 302);
+        }
+        let ruta = "/rrhh/empleados";
+        let nuevo = format!("codigo=EMP-INERTIA&nombre=Prueba+Inertia&ingreso={hoy}&tipo_identificacion=pasaporte&identificacion=INER{}", std::process::id());
+        pedir(ruta, &lectura, "", &nuevo, 403);
+        pedir(ruta, &propia, "", &nuevo, 303);
+        let mut db = Conexion::abrir(base).unwrap();
+        let alta: u64 = db.exec_first("SELECT COUNT(*) FROM rh_empleados WHERE id_empresa=? AND codigo='EMP-INERTIA' AND id_persona IS NOT NULL", (empresa,)).unwrap().unwrap();
+        assert_eq!(alta, 1);
+        let html = pedir(ruta, &propia, "", "", 200);
+        assert!(html.contains("Administracion/Listado") && html.contains(r#"data-ajax-open="Nuevo empleado""#));
+        let ficha = pedir("/rrhh/empleados/crear", &propia, fragmento, "", 200);
+        assert!(ficha.contains("ficha-empleado") && ficha.contains("data-ajax-form"));
+        assert!(!ficha.contains("data-workspace-initial"));
+        assert!(ficha.to_ascii_lowercase().contains("cache-control: private, no-store"));
+        let ficha_directa = pedir("/rrhh/empleados/crear", &propia, "", "", 200);
+        assert!(ficha_directa.contains("data-workspace-initial") && ficha_directa.contains("ficha-empleado"));
+        let tam_ficha = ficha.split_once("\r\n\r\n").unwrap().1.len();
+        let tam_directa = ficha_directa.split_once("\r\n\r\n").unwrap().1.len();
+        assert!(tam_ficha < tam_directa);
+        println!("HTML de nuevo empleado (bytes): ficha {tam_ficha}, página {tam_directa}");
+        pedir("/rrhh/empleados/crear", &lectura, fragmento, "", 403);
+        let solo_lectura = pedir(ruta, &lectura, visita, "", 200);
+        assert!(solo_lectura.contains("EMP-INERTIA") && !solo_lectura.contains("Nuevo empleado"));
+        let otra = pedir(ruta, &ajena, "", "", 200);
+        assert!(!otra.contains("EMP-INERTIA") && !otra.contains("Administracion/Listado"));
+        pedir(ruta, &ajena, visita, "", 409);
+        let visita_obsoleta = format!("{visita}X-Inertia-Version: obsoleta\r\n");
+        for listado in [ruta, "/compras/documentos", "/ventas/retenciones", "/caja-bancos/movimientos"] {
+            let destino = format!("{listado}?q=prueba");
+            let recarga = pedir(&destino, &propia, &visita_obsoleta, "", 409);
+            let (cabeceras, cuerpo) = recarga.split_once("\r\n\r\n").unwrap();
+            let ubicacion = cabeceras.lines().filter_map(|linea| linea.split_once(':'))
+                .find(|(nombre, _)| nombre.eq_ignore_ascii_case("x-inertia-location"))
+                .unwrap_or_else(|| panic!("Falta la ubicación de recarga de {listado}: {cabeceras}"))
+                .1.trim().parse::<axum::http::Uri>().unwrap();
+            assert_eq!(ubicacion.path(), listado);
+            let filtros = axum::extract::Query::<HashMap<String, String>>::try_from_uri(&ubicacion).unwrap().0;
+            assert_eq!(filtros["q"], "prueba");
+            assert!(cuerpo.is_empty());
+        }
+        for ruta in ["/compras/documentos", "/ventas/retenciones", "/caja-bancos/movimientos", "/inventarios/movimientos"] {
+            let respuesta = pedir(ruta, &propia, visita, "", 200);
+            assert!(respuesta.to_lowercase().contains("x-inertia: true"), "{ruta}");
+            assert!(respuesta.contains("Administracion/"), "{ruta}");
+        }
     }).await.unwrap();
     servidor.abort();
 }

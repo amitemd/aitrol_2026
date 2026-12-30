@@ -9,7 +9,82 @@ use crate::{
     vista_acceso::escapar,
 };
 
-use super::{empresas::RUTA_FISCAL, sucursales::RUTA_SUCURSALES};
+use super::{administracion::Error, empresas::RUTA_FISCAL, sucursales::RUTA_SUCURSALES};
+
+pub(in crate::modulos) fn diagnostico_emision(
+    db: &mut Conexion,
+    empresa: u64,
+    sucursal: Option<u64>,
+    hoy: &str,
+) -> Result<Vec<&'static str>, Error> {
+    let base = super::persistencia::consultar(db, empresa, sucursal, usize::from(sucursal.is_some()), None, hoy, false)?;
+    let mut avisos = Vec::new();
+    for (paso, (listo, _)) in super::PASOS.into_iter().zip(&base.pasos) {
+        use super::Paso::*;
+        if *listo || !paso.obligatorio() {
+            continue;
+        }
+        let ayuda = match paso {
+            Sucursales => "Registra o selecciona la sucursal con la que vas a trabajar.",
+            Bodegas => "Registra una bodega activa en la sucursal para mover existencias.",
+            Periodos => "Confirma que haya un período contable abierto para la fecha de tus documentos.",
+            Categorias => "Prepara las categorías de productos y servicios.",
+            Plantillas => "Asigna plantillas contables activas a las categorías en uso.",
+            Integracion => "Activa la integración contable desde una fecha vigente y valida las cuentas asignadas a las operaciones.",
+            Tesoreria => "Vincula una caja o banco de la sucursal a su cuenta de efectivo para registrar cobros y pagos.",
+            Productos | Marcas | Unidades => continue,
+        };
+        avisos.push(ayuda);
+    }
+
+    let ahora = super::persistencia::marca(db);
+    let (ruc, razon, direccion, firma_cargada, firma_vigente) = db.exec_first::<(String, String, String, bool, bool), _>(
+        format!("SELECT COALESCE(e.ruc,''),e.razon_social,COALESCE(e.direccion,''),
+            i.certificado_cifrado IS NOT NULL, COALESCE(i.firma_vence > {ahora}, FALSE)
+            FROM erp_empresas e LEFT JOIN erp_identidad_empresas i ON i.id_empresa=e.id
+            WHERE e.id=? AND e.activo AND e.deleted_at IS NULL"),
+        (empresa,),
+    )?.unwrap_or_default();
+    if ruc.len() != 13 || !ruc.bytes().all(|c| c.is_ascii_digit())
+        || razon.trim().is_empty() || direccion.trim().is_empty()
+    {
+        avisos.push("Completa el RUC, la razón social y la dirección en la ficha de la empresa.");
+    }
+    if let Some(sucursal) = sucursal {
+        let serie = db.exec_first::<(Option<String>, Option<String>), _>(
+            "SELECT establecimiento_sri,punto_emision_sri FROM erp_sucursales
+             WHERE id_empresa=? AND id=?",
+            (empresa, sucursal),
+        )?;
+        if !serie.is_some_and(|(establecimiento, punto)| {
+            establecimiento.as_deref().is_some_and(aitrol::fiscal::serie_valida)
+                && punto.as_deref().is_some_and(aitrol::fiscal::serie_valida)
+        }) {
+            avisos.push("Configura el establecimiento y el punto de emisión SRI en la sucursal seleccionada.");
+        }
+    }
+    if !firma_cargada {
+        avisos.push("Carga el certificado de firma electrónica en la ficha de la empresa para emitir comprobantes.");
+    } else if !firma_vigente {
+        avisos.push("Comprueba el vencimiento del certificado de firma electrónica y actualízalo si corresponde.");
+    }
+    let generales = venta::tarifas(db, empresa, hoy).map_err(|_| Error::Base)?
+        .keys().filter(|&&codigo| venta::iva_general(codigo)).count();
+    match generales {
+        0 => avisos.push("Si usas IVA general, registra una tarifa activa y vigente en Parámetros fiscales."),
+        1 => {}
+        _ => avisos.push("Hay varias tarifas generales de IVA vigentes. Identifica el código o porcentaje aplicable en cada producto."),
+    }
+    let catalogo_completo = db.exec_first::<bool, _>(
+        "SELECT COUNT(DISTINCT tipo)=2 FROM sri_codigos_retencion WHERE tipo IN ('renta','iva')
+         AND vigente_desde<=CAST(? AS DATE) AND (vigente_hasta IS NULL OR vigente_hasta>=CAST(? AS DATE))",
+        (hoy, hoy),
+    )? == Some(true);
+    if !catalogo_completo {
+        avisos.push("Si emites retenciones, pide al administrador que revise el catálogo vigente de códigos SRI de IVA y renta.");
+    }
+    Ok(avisos)
+}
 
 pub(super) fn edita_iva(cuenta: &Cuenta) -> bool {
     cuenta.permiso("empresas", "leer")

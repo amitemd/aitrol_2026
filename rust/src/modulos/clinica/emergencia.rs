@@ -251,6 +251,7 @@ async fn pantalla(
             super::hospital::inicio_ficha(&sesion, "emergencia", "Emergencia")
         } else {
             super::vista::entrada_listado(&sesion.cuenta.nombre, sesion.cuenta.permiso("ambulatorio.index", "leer"), "emergencia", "Emergencia")
+                + &super::hospital::controles(&sesion, "emergencia")
         };
         let pagina=q.get("pagina").and_then(|p|p.parse::<u64>().ok()).unwrap_or(1).clamp(1,10000);
         if let Some(id)=id {

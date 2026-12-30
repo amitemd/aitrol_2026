@@ -77,6 +77,12 @@ window.addEventListener('load', async () => {
         await wait();
         check(bubble.hidden, 'Cierre sin repeticiones');
         get('.faustito-launcher').click();
+        const analyze = [...guide.querySelectorAll('.faustito-actions button')].find(b => b.textContent === 'Revisar con Vicky');
+        analyze.click();
+        await wait();
+        check(dialog.open && !get('#vicky-chat').open, 'Diagnóstico en el mismo modal de Faustito');
+        check(guide.querySelector('[role=status]').textContent.includes('Revisa las cuentas de prueba.'), 'Pasos devueltos por Vicky');
+        check(!guide.textContent.includes('Dato privado'), 'El aviso original no se incluye en el diagnóstico');
         settings.querySelector('input[type=checkbox]').checked = false;
         settings.querySelector('form').requestSubmit();
         dialog.close();
@@ -127,9 +133,19 @@ let finish;
 const result = new Promise(resolve => { finish = resolve; });
 const server = createServer(async (req, res) => {
     if (req.url === '/asistente/vicky' && req.method === 'POST') {
-        req.resume();
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const datos = JSON.parse(body);
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(JSON.stringify({ respuesta: 'Te acompaño en la configuración inicial.' }));
+        if (datos.diagnostico) {
+            if (body !== JSON.stringify({diagnostico: 'emision'})) {
+                res.writeHead(400).end(JSON.stringify({ respuesta: 'El diagnóstico recibió datos inesperados.' }));
+            } else {
+                res.end(JSON.stringify({ respuesta: 'Quedan pasos pendientes.', pendientes: ['Revisa las cuentas de prueba.'] }));
+            }
+        } else {
+            res.end(JSON.stringify({ respuesta: 'Te acompaño en la configuración inicial.' }));
+        }
     } else if (req.url === '/resultado' && req.method === 'POST') {
         let body = '';
         for await (const chunk of req) body += chunk;
@@ -153,7 +169,7 @@ const timeout = setTimeout(() => finish('El navegador no respondió'), 30000);
 browser.on('error', error => finish(error.message));
 try {
     assert.equal(await result, '');
-    console.log('Guía de empresa, importación, permisos, preferencias y acceso a Vicky verificados.');
+    console.log('Guía de empresa, importación, permisos, preferencias y diagnóstico de Vicky verificados.');
 } finally {
     clearTimeout(timeout);
     browser.kill();

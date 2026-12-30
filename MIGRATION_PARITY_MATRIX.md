@@ -1,5 +1,42 @@
 # Matriz de paridad HTTP
 
+## Actualización de Inertia en el VPS
+
+Compilación local con 797 módulos y verificación de 21 archivos enlazados. El verificador rechazó un módulo directo ausente, una dependencia indirecta ausente y un archivo vacío. Aceptó el conjunto completo. Pendiente ejecutar el actualizador con systemd en el VPS. Git Bash no arrancó en Windows y WSL no está instalado.
+
+
+## Trazabilidad contable y diagnóstico de Faustito
+
+| Flujo | Alcance |
+| --- | --- |
+| Diario y operaciones de origen | La consulta de Vicky usa las mismas comprobaciones del diario para detectar partidas inconsistentes y faltas de vínculo al corte. Incluye el número del primer asiento afectado y los grupos de operaciones pendientes. |
+| Reversiones | Revisión del asiento original dentro de la transacción en las anulaciones comerciales, reversiones manuales y reversiones de traslados contabilizados. |
+| Preparación de la empresa | Revisión de solo lectura por empresa y sucursal con pasos según pendientes de operación, contabilidad y emisión electrónica. |
+| Faustito y Vicky | Una revisión desde el modal envía únicamente el tema elegido. Los pasos y enlaces autorizados aparecen dentro del mismo modal. |
+
+## Fases 10 a 20 · Comprobaciones locales de Inertia
+
+| Flujo | Evidencia | Alcance |
+| --- | --- | --- |
+| Productos e inventarios | Búsqueda, modal, validación de fechas, conservación de filtros al paginar y recuperación ante HTTP 503 | Edge con respuestas simuladas |
+| Compras, retenciones, empleados y movimientos de caja | Consultas con caracteres especiales, foco, fechas, paginación, enlace de exportación actualizado y recuperación sin perder las filas | Cliente compilado y public/listados.js en Edge con respuestas simuladas |
+| Consulta en áreas administrativas y clínicas | Búsqueda sin tildes, navegación, campos obligatorios y recálculo al sustituir filas | El mismo componente en páginas simuladas de cada área. Falta validar los diseños completos en el VPS |
+| Integración previa de RR. HH. e Inventarios | rrhh_funciona_en_postgresql aprobada con las migraciones de Laravel en una instancia temporal aislada | Incluye permisos, productos, altas, datos relacionados y operaciones entre empresas. La prueba no activa Inertia |
+| Listados con sesión e Inertia | listados_inertia_respetan_empresa_permisos_y_escrituras aprobada en PostgreSQL temporal con selección de sucursal, alta de empleado vinculada a persona, lector con escritura denegada, aislamiento de otra empresa y retorno HTTP 409 al desactivar | Peticiones HTTP reales al servidor nativo local. Verifica además respuestas Inertia de Compras, Ventas, Caja e Inventarios |
+
+La compilación de Vue y TypeScript terminó correctamente. En Edge se verificaron 11 escenarios con respuestas simuladas. En la selección de módulos de Rust pasaron 131 pruebas, con 21 omitidas y ningún fallo. La prueba de listados con sesión se ejecutó por separado.
+
+### Rendimiento de listados y consultas
+
+| Flujo | Verificación local |
+| --- | --- |
+| Consulta en la página | Edge ejecutó cinco búsquedas sobre 250 filas con dos recorridos de los candidatos. Incluyó contenido cambiado, coincidencias sin tildes y exclusión del contenido de los modales. |
+| Búsqueda y paginación Inertia | Edge verificó la omisión de solicitudes iguales, la cancelación de una consulta anterior, la conservación de las filas ante HTTP 503, el reintento y el foco al cambiar de página. |
+| Carga por pantalla | Edge cargó la consulta mientras seguía pendiente una imagen. Solicitó cinco archivos Inertia, con 394 185 bytes en total antes de compresión. Las bibliotecas compartidas se cargan juntas y cada pantalla pide su propio módulo. El cliente del piloto compiló en un único archivo. |
+| Conteo de filas | Edge verificó que mover el resaltado conserva el conteo sin volver a preparar la tabla. Al ocultar una fila, el conteo pasó de 250 a 249. |
+| Alta de empleados | Edge abrió la ficha en el mismo modal, conservó su valor ante HTTP 422 y, tras guardar, actualizó el listado en la página seleccionada. |
+| Ficha y recargas con sesión | PostgreSQL descartable comprobó el fragmento privado, el permiso de alta, la escritura asociada a la persona, el aislamiento por empresa y las recargas HTTP 409 de versiones obsoletas con filtros conservados. La ficha de alta entregó 22 468 bytes y la página directa 89 811 bytes. |
+
 ## Configuración compartida de Aitrol
 
 Se comprobó la resolución de `perfil_local` y la presencia de las seis claves de Inertia en el archivo local, conservando los valores predeterminados. En el VPS se validó la lectura de Apache y Rust, el análisis de la configuración por PHP y la coincidencia de ambas rutas mediante samefile. La unificación incorporó 19 claves y conservó los 12 valores distintos del perfil Rust. Se respaldaron los originales antes del cambio. Tras el reinicio, systemd informó active y la solicitud a /inertia-formularios.js en el puerto 8086 devolvió HTTP 200.

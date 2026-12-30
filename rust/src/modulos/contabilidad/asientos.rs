@@ -836,6 +836,9 @@ fn registrar_reversion(
                 "La fecha de reversión debe ser igual o posterior al asiento original.",
             ));
         }
+        if !super::control::asiento_consistente(db, empresa, id)? {
+            return Err(Error::Conflicto(super::control::ASIENTO_NO_REVERSIBLE));
+        }
         let lineas: Vec<_> = partidas(db, empresa, id)?
             .into_iter()
             .map(
@@ -1043,6 +1046,9 @@ pub(in crate::modulos) fn revertir_traslado(
     if !completa && valor == 0 {
         return Ok(());
     }
+    if !super::control::asiento_consistente(db, empresa, id)? {
+        return Err(Error::Conflicto(super::control::ASIENTO_NO_REVERSIBLE));
+    }
     let detalle_parcial = format!("Revierte asiento N.º {}", asiento.numero);
     let mut lineas: Vec<_> = partidas(db, empresa, id)?
         .into_iter()
@@ -1228,12 +1234,25 @@ pub(super) mod pruebas {
         pedir("GET", &reversion, sesion, "", 200);
         let fecha_antigua = json!({"fecha":"2020-06-01","motivo":"Prueba de fecha"});
         pedir("POST", &reversion, sesion, &fecha_antigua.to_string(), 422);
+        let reversar = format!("fecha={hoy}&motivo=Reversion+de+prueba");
+        db.exec_drop(
+            "UPDATE co_asientos SET total=1014 WHERE id_empresa=? AND id=?",
+            (empresa, id),
+        ).unwrap();
+        pedir("POST", &reversion, sesion, &reversar, 409);
+        assert_eq!(db.exec_first::<u64, _>(
+            "SELECT COUNT(*) FROM co_asientos WHERE id_empresa=? AND id_reversa_de=?",
+            (empresa, id),
+        ).unwrap(), Some(0));
+        db.exec_drop(
+            "UPDATE co_asientos SET total=1015 WHERE id_empresa=? AND id=?",
+            (empresa, id),
+        ).unwrap();
         db.exec_drop(
             "UPDATE co_cuentas SET activo=FALSE WHERE id_empresa=? AND id=?",
             (empresa, efectivo),
         )
         .unwrap();
-        let reversar = format!("fecha={hoy}&motivo=Reversion+de+prueba");
         pedir("POST", &reversion, sesion, &reversar, 303);
         pedir("POST", &reversion, sesion, &reversar, 409);
         let (id_reversion, neto) = db

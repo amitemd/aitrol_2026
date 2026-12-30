@@ -5,7 +5,11 @@ use super::{
     dominio::Ambito,
 };
 use crate::{
-    modulos::{configuracion::persistencia::marca, empresas::insertar_id},
+    modulos::{
+        configuracion::persistencia::marca,
+        contabilidad::control::{ASIENTO_NO_REVERSIBLE, asiento_consistente},
+        empresas::insertar_id,
+    },
     persistencia::{Conexion, Consulta},
 };
 
@@ -269,6 +273,9 @@ pub(in crate::modulos) fn revertir_asiento_vinculado(
             "fecha",
             "La reversión debe tener fecha igual o posterior al asiento de origen.",
         ));
+    }
+    if !asiento_consistente(db, empresa, original)? {
+        return Err(Error::Conflicto(ASIENTO_NO_REVERSIBLE));
     }
     let periodo: u64 = db
         .exec_first(

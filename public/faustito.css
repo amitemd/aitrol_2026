@@ -245,6 +245,9 @@ body:has(.vicky-launcher) .faustito-suggestion {
 .faustito-context li button { display: block; margin-top: .35rem; }
 .faustito-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .8rem; }
 .faustito-actions:empty { display: none; }
+.faustito-diagnostic:not(:empty) { margin-top: .8rem; overflow-wrap: anywhere; }
+.faustito-diagnostic ul { margin: .4rem 0; padding-inline-start: 1.2rem; }
+.faustito-diagnostic button { display: block; margin-top: .45rem; }
 .faustito-settings { font-size: .84rem; color: #244c6c; }
 .faustito-settings summary { cursor: pointer; font-weight: 650; }
 .faustito-settings form { display: grid; gap: .55rem; margin: .65rem 0; }

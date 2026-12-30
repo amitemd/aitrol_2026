@@ -2,11 +2,13 @@ import { createInertiaApp } from '@inertiajs/vue3';
 import { createApp, h, type DefineComponent } from 'vue';
 
 const paginas = import.meta.glob<DefineComponent>('./*.vue', {
-    eager: true,
     import: 'default',
 });
 
+let iniciado = false;
 function iniciar() {
+    if (iniciado) return;
+    iniciado = true;
     const piloto = document.body.hasAttribute('data-aitrol-laravel');
     const destino = piloto ? document.getElementById('app')
         : document.getElementById('aitrol-directorio') ?? document.getElementById('aitrol-formularios') ?? document.getElementById('aitrol-filtros');
@@ -24,7 +26,7 @@ function iniciar() {
         resolve(nombre) {
             const componente = paginas[nombre.replace(/^(?:Formularios|Administracion)\//, './') + '.vue'];
             if (!componente) throw new Error('Página desconocida');
-            return componente;
+            return componente();
         },
         setup({ el, App, props, plugin }) {
             if (!el || respaldo?.contains(document.activeElement)) return;
@@ -47,4 +49,7 @@ function iniciar() {
 }
 
 if (document.readyState === 'complete') iniciar();
-else window.addEventListener('load', iniciar, { once: true });
+else {
+    document.addEventListener('DOMContentLoaded', iniciar, { once: true });
+    window.addEventListener('load', iniciar, { once: true });
+}

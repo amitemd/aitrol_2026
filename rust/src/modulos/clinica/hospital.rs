@@ -1337,22 +1337,34 @@ pub(super) fn inicio(sesion: &Sesion, titulo: &str, volver: &str, etiqueta: &str
     inicio_modulo(sesion, "", titulo, volver, etiqueta)
 }
 
+pub(super) fn controles(sesion: &Sesion, area: &str) -> String {
+    let modulo = if area == "emergencia" { "emergencia" } else { "hospitalizacion" };
+    let mut html = String::new();
+    if sesion.usar_inertia(modulo) {
+        crate::modulos::configuracion::vista::montar_administracion(&mut html, "Consulta", modulo);
+    }
+    html
+}
+
 pub(super) fn inicio_modulo(sesion: &Sesion, area: &str, titulo: &str, volver: &str, etiqueta: &str) -> String {
     let cabecera = cabecera_hospital(
         &sesion.cuenta.nombre,
         sesion.cuenta.permiso("ambulatorio.index", "leer"),
     );
     let portada = super::vista::portada_modulo(area, titulo, volver, etiqueta);
-    format!(r#"{cabecera}<main class="amb-main hosp-main">{portada}<section class="amb-panel hosp-module-panel">"#)
+    let herramientas = controles(sesion, area);
+    format!(r#"{cabecera}<main class="amb-main hosp-main">{portada}{herramientas}<section class="amb-panel hosp-module-panel">"#)
 }
 
 pub(super) fn inicio_ficha(sesion: &Sesion, area: &str, titulo: &str) -> String {
-    super::vista::entrada_listado(
+    let mut html = super::vista::entrada_listado(
         &sesion.cuenta.nombre,
         sesion.cuenta.permiso("ambulatorio.index", "leer"),
         area,
         titulo,
-    ).replace("hosp-main--listado", "hosp-main--listado hosp-main--estancia")
+    ).replace("hosp-main--listado", "hosp-main--listado hosp-main--estancia");
+    html.push_str(&controles(sesion, area));
+    html
 }
 
 pub(super) fn cerrar(titulo: &str, mut html: String) -> Response {

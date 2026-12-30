@@ -80,7 +80,9 @@
     }
 
     function actualizarResumen(elemento, cantidad) {
-        if (elemento?.hasAttribute('data-tabla-listado-resumen')) elemento.textContent = resumenVisible(cantidad);
+        if (!elemento?.hasAttribute('data-tabla-listado-resumen')) return;
+        const texto = resumenVisible(cantidad);
+        if (elemento.textContent !== texto) elemento.textContent = texto;
     }
 
     function nuevoResumen(clase, cantidad) {
@@ -209,7 +211,11 @@
     new MutationObserver(cambios => {
         for (const cambio of cambios) {
             if (cambio.type === 'attributes') {
-                if (cambio.target.matches('tr')) agregarTabla(cambio.target);
+                if (!cambio.target.matches('tr')) continue;
+                const ocultaba = (cambio.oldValue ?? '').split(/\s+/).includes('d-none');
+                if (cambio.attributeName === 'hidden' || ocultaba !== cambio.target.classList.contains('d-none')) {
+                    agregarTabla(cambio.target);
+                }
                 continue;
             }
             const tabla = cambio.target.closest?.(selectorTabla);
@@ -225,7 +231,7 @@
                 tablas.forEach(prepararTabla);
             });
         }
-    }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class']});
+    }).observe(document.body, {childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'class']});
 
     const plantilla = document.querySelector('template[data-tabla-carga]');
     if (!plantilla) return;

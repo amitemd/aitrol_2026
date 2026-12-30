@@ -702,7 +702,10 @@ async fn indice(
         false,
         move |db, sesion| {
             let contexto = ambito(db, &sesion)?;
-            let filtros = Filtros::leer(query, seccion)?;
+            let filtros = Filtros::leer(query.clone(), seccion)?;
+            if let Some(recarga) = sesion.recarga_listado(permiso, ruta, &query) {
+                return Ok(recarga);
+            }
             let (filas, cantidad, resumen, cuenta) = db.lectura::<_, Error>(|db| {
                 let consulta = seleccion(seccion, &contexto, &filtros, None);
                 let cantidad = db
@@ -750,7 +753,7 @@ async fn indice(
                 &resumen,
                 &sesion,
             );
-            sesion.pagina(db, &format!("{titulo} | Caja y bancos"), permiso, &html)
+            sesion.listado(db, &format!("{titulo} | Caja y bancos"), permiso, ruta, &query, html)
         },
     )
     .await

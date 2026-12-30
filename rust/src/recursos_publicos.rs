@@ -48,9 +48,23 @@ impl RecursosPublicos {
             .header(header::CONTENT_TYPE, tipo)
             .header(header::CONTENT_LENGTH, longitud.to_string())
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-            .header(header::CACHE_CONTROL, "no-cache")
+            .header(header::CACHE_CONTROL, cache_recurso(ruta))
             .body(cuerpo)
             .ok()
+    }
+}
+
+fn cache_recurso(ruta: &str) -> &'static str {
+    let modulo = ruta.strip_prefix("inertia-chunk-")
+        .and_then(|nombre| nombre.strip_suffix(".js"));
+    if modulo.is_some_and(|nombre| {
+        let bytes = nombre.as_bytes();
+        bytes.len() > 9 && bytes[bytes.len() - 9] == b'-' && bytes[bytes.len() - 8..]
+            .iter().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(b))
+    }) {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     }
 }
 
@@ -125,6 +139,16 @@ fn recurso_web(ruta: &str) -> Option<(&str, &'static str)> {
 mod pruebas {
     use super::*;
     use axum::{body::to_bytes, http::StatusCode};
+
+    #[test]
+    fn solo_los_modulos_inertia_con_huella_son_inmutables() {
+        for nombre in ["inertia-chunk-Consulta-CNJPMVI5.js", "inertia-chunk-runtime.esm-Dl7u-rp8.js"] {
+            assert_eq!(cache_recurso(nombre), "public, max-age=31536000, immutable");
+        }
+        for nombre in ["inertia-formularios.js", "inertia-chunk-Consulta.js", "listados.js"] {
+            assert_eq!(cache_recurso(nombre), "no-cache");
+        }
+    }
 
     #[tokio::test]
     async fn sirve_el_css_real_con_el_mismo_tamano_para_get_y_head() {

@@ -6,6 +6,7 @@ pub(crate) mod formularios;
 pub mod http;
 pub(crate) mod guia;
 pub mod importaciones;
+pub(in crate::modulos) mod listados;
 pub(crate) mod mantenimiento;
 pub(super) mod persistencia;
 pub mod roles;

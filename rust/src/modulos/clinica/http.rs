@@ -956,7 +956,12 @@ async fn cargar(
         }
         let (hoy, _) = fecha(&mut db).map_err(fallo)?;
         let mut repo = DatosClinicos(&mut db);
-        let html = match pantalla {
+        let modulo = match &pantalla {
+            Pantalla::Censo(unidad) if unidad.clave() == "emergencia" => "emergencia",
+            Pantalla::Hospital | Pantalla::Camas | Pantalla::Censo(_) => "hospitalizacion",
+            _ => "ambulatorio",
+        };
+        let mut html = match pantalla {
             Pantalla::Medicacion(id) => {
                 let turno = repo.ficha(empresa.id, id).map_err(fallo)?.ok_or(StatusCode::NOT_FOUND)?;
                 let cifrado = estado.cifrado_clinico.as_deref().ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
@@ -1151,6 +1156,13 @@ async fn cargar(
                     cuenta.permiso("hospitalizacion.ficha", "leer"))
             }
         };
+        if estado.empresa_formularios.is_none() && estado.piloto.permite_modulo(modulo, usuario, empresa.id) {
+            if let Some(fin) = html.0.rfind("</body>") {
+                let mut controles = String::new();
+                crate::modulos::configuracion::vista::montar_administracion(&mut controles, "Consulta", modulo);
+                html.0.insert_str(fin, &controles);
+            }
+        }
         Ok(html)
     })
     .await;

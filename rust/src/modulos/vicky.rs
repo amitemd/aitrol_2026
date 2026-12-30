@@ -203,10 +203,19 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
         Ok(datos) => datos,
         Err(error) => return error,
     };
-    let Some(pregunta) = datos["pregunta"].as_str().map(str::trim)
-        .filter(|p| !p.is_empty() && p.chars().count() <= 1000 && !p.contains('\0'))
-    else { return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY,"pregunta","Escribe una pregunta de hasta 1000 caracteres."); };
-    let consulta = reconocer(pregunta);
+    let consulta = match datos.get("diagnostico") {
+        Some(tema) => match tema.as_str() {
+            Some("contabilidad") => ConsultaVicky::AsientosDescuadrados,
+            Some("emision") => ConsultaVicky::PreparacionFiscal,
+            _ => return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY, "diagnostico", "Elige una revisión disponible."),
+        },
+        None => {
+            let Some(pregunta) = datos["pregunta"].as_str().map(str::trim)
+                .filter(|p| !p.is_empty() && p.chars().count() <= 1000 && !p.contains('\0'))
+            else { return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY,"pregunta","Escribe una pregunta de hasta 1000 caracteres."); };
+            reconocer(pregunta)
+        }
+    };
     let acceso = if matches!(consulta, ConsultaVicky::Comercial(..) | ConsultaVicky::Bancos | ConsultaVicky::Cartera(_)) {
         Acceso::Operativo(consulta.permiso().expect("Las consultas por sucursal requieren permiso"), "leer")
     } else {
@@ -220,14 +229,19 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
         if !app.admitir_consulta_vicky(sesion.cuenta.usuario.id) {
             return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));
         }
-        if configuracion_pendiente(&sesion) {
+        if configuracion_pendiente(&sesion) && !matches!(consulta_db, ConsultaVicky::PreparacionFiscal) {
             if !matches!(consulta_db, ConsultaVicky::Ayuda | ConsultaVicky::Estado) {
                 return Err(Error::Conflicto("Completa la configuración inicial de la empresa para usar esta consulta."));
             }
-            let destino = Enlace { permiso: "configuracion.importaciones.index", titulo: "Configuración inicial", ruta: super::configuracion::RUTA };
-            return Ok(Json(enlace("Te acompaño en la configuración inicial. Abre la revisión de la empresa para ver qué falta y pulsa el avatar de Faustito para seguir los pasos. Puedes empezar por la sucursal, el período contable y el IVA.", destino)).into_response());
+            return Ok(Json(enlace("Te acompaño en la configuración inicial. Abre la revisión de la empresa para ver qué falta y pulsa el avatar de Faustito para seguir los pasos. Puedes empezar por la sucursal, el período contable y el IVA.", INICIO)).into_response());
         }
         if consulta_db.permiso().is_some_and(|permiso| !sesion.cuenta.permiso(permiso, "leer")) {
+            return Err(Error::Estado(StatusCode::FORBIDDEN));
+        }
+        if matches!(consulta_db, ConsultaVicky::PreparacionFiscal)
+            && ![INICIO.permiso, "ventas.documentos.index", "compras.documentos.index", "compras.retenciones.index"]
+                .iter().any(|permiso| sesion.cuenta.permiso(permiso, "leer"))
+        {
             return Err(Error::Estado(StatusCode::FORBIDDEN));
         }
         if matches!(consulta_db, ConsultaVicky::Guia(..)) {
@@ -381,6 +395,12 @@ const ASIENTOS: Enlace = Enlace { permiso: PERMISO_ASIENTOS, titulo: "Asientos c
 const COBRAR: Enlace = Enlace { permiso: PERMISO_COBRAR, titulo: "Cuentas por cobrar", ruta: "/clientes/reportes/cuentas-por-cobrar" };
 const BANCOS: Enlace = Enlace { permiso: PERMISO_BANCOS, titulo: "Caja y bancos", ruta: "/caja-bancos/cuentas" };
 
+const INICIO: Enlace = Enlace {
+    permiso: "configuracion.importaciones.index",
+    titulo: "Configuración inicial",
+    ruta: super::configuracion::RUTA,
+};
+
 #[derive(Clone)]
 enum ConsultaVicky {
     Ayuda,
@@ -395,6 +415,7 @@ enum ConsultaVicky {
     Cartera(bool),
     Resultados,
     AsientosDescuadrados,
+    PreparacionFiscal,
 }
 
 impl ConsultaVicky {
@@ -409,7 +430,7 @@ impl ConsultaVicky {
             Self::Cartera(false) => Some(PERMISO_PAGAR),
             Self::Resultados => Some(PERMISO_RESULTADOS),
             Self::AsientosDescuadrados => Some(PERMISO_ASIENTOS),
-            Self::Ayuda | Self::Estado | Self::Correo => None,
+            Self::Ayuda | Self::Estado | Self::Correo | Self::PreparacionFiscal => None,
         }
     }
 }
@@ -431,7 +452,8 @@ fn reconocer(pregunta: &str) -> ConsultaVicky {
         return Ayuda;
     }
     if tiene(&["estado de vicky", "conexion de vicky"]) { return Estado; }
-    if tiene(&["asiento"]) && tiene(&["descuadr", "no cuadr", "sin cuadr", "diferencia"]) { return AsientosDescuadrados; }
+    if tiene(&["asiento"]) && tiene(&["descuadr", "no cuadr", "sin cuadr", "diferencia", "sin asiento", "trazabilidad"]) { return AsientosDescuadrados; }
+    if tiene(&["revisa", "falta", "listo", "preparad"]) && tiene(&["facturar", "emitir retencion", "configuracion fiscal"]) { return PreparacionFiscal; }
     if tiene(&["estado de resultado"]) { return Resultados; }
     if tiene(&["cuanto me deben", "cuanto debo cobrar", "por cobrar", "cartera de clientes"]) { return Cartera(true); }
     if tiene(&["cuanto debo", "cuanto tengo que pagar", "por pagar", "cartera de proveedores"]) { return Cartera(false); }
@@ -472,7 +494,7 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
     let empresa = sesion.empresa;
     let entero = db.sql("SIGNED", "BIGINT");
     let datos = match consulta {
-        Ayuda => json!({"respuesta":"Puedo orientarte en Aitrol y consultar ventas, compras, bancos, cartera, directorios y contabilidad según tus permisos. Prueba «Cuánto vendí este mes», «Cuántos proveedores tengo», «Revisa asientos descuadrados» o «Estado de Vicky»."}),
+        Ayuda => json!({"respuesta":"Puedo orientarte en Aitrol y consultar ventas, compras, bancos, cartera, directorios y contabilidad según tus permisos. Prueba «Cuánto vendí este mes», «Revisa asientos descuadrados» o «Qué me falta para facturar»."}),
         Estado => json!({"respuesta":format!("Vicky está abierta en el panel nativo de Rust. {}",configuracion.estado_core)}),
         Navegar(modulo) => enlace(&format!("Puedes abrir {} desde aquí.",modulo.titulo),modulo),
         Guia(..) | Correo => unreachable!(),
@@ -536,12 +558,41 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
                 importe(ingresos,"USD"),importe(gastos,"USD"),importe(resultado,"USD")),RESULTADOS)
         }
         AsientosDescuadrados => {
-            let total = db.exec_first::<u64,_>("SELECT COUNT(*) FROM (
-                SELECT a.id FROM co_asientos a JOIN co_lineas l ON l.id_empresa=a.id_empresa AND l.id_asiento=a.id
-                WHERE a.id_empresa=? GROUP BY a.id HAVING SUM(l.debe)<>SUM(l.haber)) diferencias",(empresa,))?.ok_or(Error::Base)?;
-            let texto = if total == 0 { "No encontré asientos con diferencia entre Debe y Haber en la empresa activa.".into() }
-                else { format!("Hay **{total}** asientos con diferencia entre Debe y Haber en la empresa activa.") };
-            enlace(&texto,ASIENTOS)
+            let (hoy, _) = infraestructura::fecha(db)?;
+            let control = super::contabilidad::control::diagnostico(db, empresa, &hoy)?;
+            let (inconsistentes, sin_asiento) = (control.inconsistentes, control.sin_asiento);
+            let mut texto = if inconsistentes == 0 && sin_asiento == 0 {
+                format!("Al {hoy}, los asientos revisados cuadran y las operaciones del control tienen su asiento vinculado.")
+            } else {
+                format!("Al {hoy} hay {inconsistentes} asientos inconsistentes y {sin_asiento} operaciones por revisar sin asiento vinculado.")
+            };
+            if let Some(numero) = control.primer_numero {
+                write!(texto, " En Asientos contables, empieza por el N.º {numero} y compara el documento de origen, las partidas y el total.").unwrap();
+            }
+            if sin_asiento > 0 {
+                write!(texto, " Revisa {} en el control de operaciones del Libro diario. Comprueba con contabilidad la fecha de activación antes de registrar correcciones.",
+                    control.grupos_pendientes.join(", ")).unwrap();
+            }
+            let mut resultado = enlace(&texto, ASIENTOS);
+            resultado["control"] = json!({"inconsistentes":inconsistentes,"sin_asiento":sin_asiento});
+            resultado
+        }
+        PreparacionFiscal => {
+            let (hoy, _) = infraestructura::fecha(db)?;
+            let sucursal = sesion.sucursal_disponible(db)?;
+            let avisos = super::configuracion::guia::diagnostico_emision(db, empresa, sucursal, &hoy)?;
+            let texto = if avisos.is_empty() {
+                "La revisión básica de esta empresa está al día. Antes de emitir, comprueba también los datos del cliente o proveedor y del documento.".to_owned()
+            } else {
+                format!("Revisemos estos puntos para operar.\n\n- {}", avisos.join("\n- "))
+            };
+            let mut resultado = if sesion.cuenta.permiso(INICIO.permiso, "leer") {
+                enlace(&texto, INICIO)
+            } else {
+                json!({"respuesta":texto})
+            };
+            resultado["pendientes"] = json!(avisos);
+            resultado
         }
     };
     Ok(datos)
@@ -612,6 +663,8 @@ mod pruebas {
         assert!(matches!(reconocer("¿Cuánto vendí este año?"), ConsultaVicky::Comercial(true, true)));
         assert!(matches!(reconocer("Edita un paciente"), ConsultaVicky::Ayuda));
         assert!(matches!(reconocer("¿Cómo funciona Contabilidad?"), ConsultaVicky::Guia("accounting", _)));
+        assert!(matches!(reconocer("¿Qué me falta para facturar?"), ConsultaVicky::PreparacionFiscal));
+        assert!(matches!(reconocer("Revisa operaciones sin asiento"), ConsultaVicky::AsientosDescuadrados));
         assert!(Core::nuevo("http://192.168.66.21:43110", "a".repeat(40)).is_some());
         assert!(Core::nuevo("http://100.106.113.53:43110", "a".repeat(40)).is_some());
         assert!(Core::nuevo("http://publico.example:43110", "a".repeat(40)).is_none());

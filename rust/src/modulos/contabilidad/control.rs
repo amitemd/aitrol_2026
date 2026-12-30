@@ -14,6 +14,7 @@ type Origen = (String, u64, u64, Option<u64>);
 pub(super) enum AlcanceAsientos<'a> {
     Corte(&'a str),
     Periodo(u64),
+    Asiento(u64),
 }
 
 pub(super) struct AsientosInconsistentes {
@@ -23,10 +24,11 @@ pub(super) struct AsientosInconsistentes {
 
 pub(super) fn revisar_asientos(
     db: &mut Conexion, empresa: u64, alcance: AlcanceAsientos<'_>,
-) -> Result<AsientosInconsistentes, Error> {
+) -> mysql::Result<AsientosInconsistentes> {
     let (filtro, limite) = match alcance {
         AlcanceAsientos::Corte(hasta) => ("a.fecha<=CAST(? AS DATE)", hasta.into()),
         AlcanceAsientos::Periodo(id) => ("a.id_periodo=?", id.into()),
+        AlcanceAsientos::Asiento(id) => ("a.id=?", id.into()),
     };
     let (cantidad, id, numero) = db.exec_first::<(u64, Option<u64>, Option<u64>), _>(
         format!("WITH inconsistencias AS (
@@ -46,8 +48,41 @@ pub(super) fn revisar_asientos(
         ) SELECT COUNT(*),(SELECT id FROM inconsistencias ORDER BY numero LIMIT 1),MIN(numero)
           FROM inconsistencias"),
         Params::Positional(vec![empresa.into(), limite]),
-    )?.ok_or(Error::Base)?;
+    )?.ok_or_else(|| mysql::Error::IoError(std::io::Error::other("No se pudo leer el control de asientos")))?;
     Ok(AsientosInconsistentes { cantidad, primero: id.zip(numero) })
+}
+
+pub(in crate::modulos) const ASIENTO_NO_REVERSIBLE: &str =
+    "El asiento original tiene inconsistencias. Pide a contabilidad que lo revise antes de registrar la reversión.";
+
+pub(in crate::modulos) fn asiento_consistente(
+    db: &mut Conexion, empresa: u64, id: u64,
+) -> mysql::Result<bool> {
+    Ok(revisar_asientos(db, empresa, AlcanceAsientos::Asiento(id))?.cantidad == 0)
+}
+
+pub(in crate::modulos) struct Diagnostico {
+    pub inconsistentes: u64,
+    pub primer_numero: Option<u64>,
+    pub sin_asiento: u64,
+    pub grupos_pendientes: Vec<String>,
+}
+
+pub(in crate::modulos) fn diagnostico(
+    db: &mut Conexion, empresa: u64, hasta: &str,
+) -> Result<Diagnostico, Error> {
+    let control = consultar(db, empresa, hasta)?;
+    let sin_asiento = control.sin_asiento();
+    let grupos_pendientes = control.origenes.into_iter()
+        .filter(|(_, _, pendientes, _)| *pendientes > 0)
+        .map(|(grupo, _, pendientes, _)| format!("{grupo} ({pendientes})"))
+        .collect();
+    Ok(Diagnostico {
+        inconsistentes: control.inconsistentes.cantidad,
+        primer_numero: control.inconsistentes.primero.map(|(_, numero)| numero),
+        sin_asiento,
+        grupos_pendientes,
+    })
 }
 
 pub(super) struct Control {

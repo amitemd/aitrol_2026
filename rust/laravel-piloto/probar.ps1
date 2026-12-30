@@ -26,7 +26,7 @@ try {
         npm.cmd --prefix $cliente ci
         if ($LASTEXITCODE -ne 0) { throw 'Fallo la instalacion del cliente.' }
     }
-    npm.cmd --prefix $cliente run build -- --outDir ../../../rust/laravel-piloto/public
+    npm.cmd --prefix $cliente run build -- --mode piloto --outDir ../../../rust/laravel-piloto/public
     if ($LASTEXITCODE -ne 0 -or !(Test-Path public/inertia-formularios.js)) {
         throw 'No se pudo compilar el cliente del piloto.'
     }

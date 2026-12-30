@@ -97,7 +97,7 @@ pub(super) fn listado(
     if !q.is_empty() {
         write!(
             html,
-            r#"<a class="btn btn-outline-secondary" href="{ruta}">Limpiar</a>"#
+            r#"<a class="btn btn-outline-secondary" href="{ruta}" data-ajax-list-link>Limpiar</a>"#
         )
         .unwrap();
     }

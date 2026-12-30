@@ -101,6 +101,8 @@ pub(in crate::modulos) struct Sesion {
     contexto: Option<(u64, u64, u16)>,
     sucursal_operativa: Option<u64>,
     solo_contenido: bool,
+    piloto: super::formularios::Piloto,
+    visita: Option<bool>,
     pub(super) inertia_formularios: bool,
     pub(in crate::modulos) inertia_inventarios: bool,
     pub(super) inertia_administracion: bool,
@@ -130,6 +132,42 @@ impl Sesion {
             .map_or(anio, |(_, _, periodo)| periodo)
     }
 
+    pub(in crate::modulos) fn usar_inertia(&self, menu: &str) -> bool {
+        !self.solo_contenido && self.piloto.permite_modulo(menu, self.cuenta.usuario.id, self.empresa)
+    }
+
+    pub(in crate::modulos) fn recarga_listado(
+        &self,
+        menu: &str,
+        ruta: &str,
+        filtros: &std::collections::HashMap<String, String>,
+    ) -> Option<Response> {
+        self.visita
+            .filter(|vigente| !*vigente || !self.usar_inertia(menu))
+            .map(|_| super::listados::respuesta_listado(ruta, filtros, String::new(), false))
+    }
+
+    pub(in crate::modulos) fn listado(
+        &self,
+        db: &mut Conexion,
+        titulo: &str,
+        menu: &str,
+        ruta: &str,
+        filtros: &std::collections::HashMap<String, String>,
+        mut contenido: String,
+    ) -> Result<Response, Error> {
+        let activo = self.usar_inertia(menu);
+        if let Some(vigente) = self.visita {
+            return Ok(super::listados::respuesta_listado(ruta, filtros, contenido, activo && vigente));
+        }
+        if activo {
+            super::vista::montar_administracion(&mut contenido, "Listado", ruta);
+        }
+        let mut respuesta = self.pagina(db, titulo, menu, &contenido)?;
+        super::listados::cabeceras_listado(&mut respuesta);
+        Ok(respuesta)
+    }
+
     pub(in crate::modulos) fn pagina(
         &self,
         db: &mut Conexion,
@@ -146,6 +184,16 @@ impl Sesion {
             .filter(|(empresa, _, _)| *empresa == self.empresa)
             .map(|(_, sucursal, periodo)| (sucursal, periodo));
         let cabecera = self.cuenta.cabecera(db, contexto, anio)?;
+        let mut pagina;
+        let contenido = if self.usar_inertia(menu)
+            && !contenido.contains("id=\"aitrol-directorio\"")
+        {
+            pagina = contenido.to_owned();
+            super::vista::montar_administracion(&mut pagina, "Consulta", menu);
+            &pagina
+        } else {
+            contenido
+        };
         Ok(Html(presentacion::shell(
             &cabecera,
             self.idioma,
@@ -251,6 +299,10 @@ pub(in crate::modulos) async fn ejecutar(
                 inertia_inventarios: estado.empresa_formularios.is_none() && estado.piloto.permite_inventarios(cuenta.usuario.id, empresa.id),
                 inertia_administracion: estado.empresa_formularios.is_none() && estado.piloto.permite_administracion(cuenta.usuario.id, empresa.id),
                 inertia_formularios: estado.empresa_formularios.is_none() && estado.piloto.permite(cuenta.usuario.id, empresa.id),
+                piloto: estado.piloto,
+                visita: (!escritura && headers.contains_key("x-inertia")).then(|| {
+                    headers.get("x-inertia-version").is_none_or(|v| v == super::vista::VERSION)
+                }),
                 cuenta,
                 empresa: empresa.id,
                 json,

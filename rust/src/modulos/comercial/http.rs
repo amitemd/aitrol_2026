@@ -16,6 +16,7 @@ use super::{
     dominio::{Ambito, Filtros, FiltrosCompras, Registro},
     devolucion, mysql as persistencia, retencion, venta, vista,
 };
+use crate::modulos::configuracion::listados::{cabeceras_listado, respuesta_listado};
 use crate::{
     modulos::panel::{infraestructura as panel, presentacion::shell},
     nativo::{Estado, datos_web, error_json, espera_json, host_valido, id_sesion, idioma, origen_valido, redireccion_web},
@@ -708,6 +709,10 @@ async fn atender(
     let archivos_privados = estado.archivos_privados.clone();
     let proyecto = estado.raiz_proyecto.clone();
     let fiscal_retencion = venta::Fiscal { inicio: estado.inicio_retencion, ..fiscal };
+    let piloto = estado.empresa_formularios.is_none().then_some(estado.piloto);
+    let visita = headers.contains_key("x-inertia");
+    let vigente = headers.get("x-inertia-version")
+        .is_none_or(|v| v == crate::modulos::configuracion::vista::VERSION);
     #[cfg(test)]
     let simulador=estado.sri_simulado.clone();
     let resultado = tokio::task::spawn_blocking(move || {
@@ -791,7 +796,9 @@ async fn atender(
             aplicacion::Error::SinSucursal => Fallo::Sucursal,
             aplicacion::Error::Almacenamiento => Fallo::Http(StatusCode::SERVICE_UNAVAILABLE),
         };
-        let contenido = match peticion {
+        let activo = piloto.is_some_and(|p| p.permite_modulo(permiso, id, empresa.id));
+        let listado = matches!(peticion, Peticion::Listado(_));
+        let mut contenido = match peticion {
             Peticion::ArchivoDirectorio(_,_,tipo,q) => {
                 let mut filtros = filtros(&q).filter(|f| f.q.chars().count() <= 120 && f.pagina <= 100_000)
                     .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
@@ -835,6 +842,9 @@ async fn atender(
                     }
                     filtros.compras=Some(FiltrosCompras{comprobante,destino,liquidaciones});
                 }
+                if visita && !(activo && vigente) {
+                    return Ok(respuesta_listado(ruta, &q, String::new(), false));
+                }
                 let pagina = aplicacion::listar(
                     &mut repositorio,
                     &contexto,
@@ -848,7 +858,7 @@ async fn atender(
                     let ids: Vec<_> = pagina.documentos.iter().map(|d| d.id).collect();
                     Some(super::cartera_proveedores::resumenes(&mut db, &ambito, &hoy, &ids).map_err(error_db)?)
                 } else { None };
-                vista::listado(registro, ruta, &filtros, &pagina, &vista::Acciones {
+                let listado = vista::listado(registro, ruta, &filtros, &pagina, &vista::Acciones {
                     pagos_compra,
                     ver_proveedores: cuenta.permiso("proveedores.lista", "leer"),
                     crear:!solo_liquidaciones && cuenta.permiso(registro.permiso(),"escribir"),
@@ -866,7 +876,11 @@ async fn atender(
                     aprobaciones:cuenta.permiso("compras.aprobaciones.index","leer"),
                     seguimiento:cuenta.permiso("compras.ordenes-compra.index","leer"),
                     bandeja_sri:cuenta.permiso(super::electronicos::PERMISO,"leer"),
-                })
+                });
+                if visita {
+                    return Ok(respuesta_listado(ruta, &q, listado, true));
+                }
+                listado
             }
             Peticion::Detalle(id, ver_respaldo) => {
                 let detalle = aplicacion::detalle(
@@ -1350,7 +1364,15 @@ async fn atender(
                 }))).into_response());
             }
         };
-        Ok(shell(&cabecera, idioma, titulo, permiso, &contenido).into_response())
+        if activo {
+            let componente = if listado { "Listado" } else { "Consulta" };
+            crate::modulos::configuracion::vista::montar_administracion(&mut contenido, componente, ruta);
+        }
+        let mut respuesta = shell(&cabecera, idioma, titulo, permiso, &contenido).into_response();
+        if listado {
+            cabeceras_listado(&mut respuesta);
+        }
+        Ok(respuesta)
     })
     .await;
     match resultado {

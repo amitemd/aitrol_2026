@@ -1,5 +1,45 @@
 # Estado de la migración
 
+## Actualización de Inertia en el VPS
+
+El actualizador rust/actualizar-vps.sh prepara Inertia si ya se publicó el cliente o si INERTIA_ENABLED=true en el archivo compartido. Necesita Node y npm en el entorno de systemd. Comprueba fuentes y archivos publicados, ejecuta npm ci en la primera compilación o al cambiar dependencias, y publica los módulos antes de reemplazar la entrada. El publicador reinicia Rust cuando cambia el binario. Los cambios de configuración requieren reinicio manual si el binario sigue igual. La unidad de actualización también ejecuta esquema-postgresql --aplicar.
+
+
+## Trazabilidad contable y diagnóstico de Faustito
+
+Ventas, compras y retenciones con efecto contable enlazan el documento con su asiento mediante empresa, tipo de origen e identificador. El diario contrasta ese vínculo al corte y señala las operaciones pendientes de revisión, incluidas las anteriores a la activación de la integración. Las reversiones comerciales, manuales y de traslados contabilizados comprueban la integridad del asiento de origen antes de escribir la contrapartida.
+
+«Revisar con Vicky» mantiene la ayuda dentro del modal de Faustito. La revisión fiscal consulta la empresa y sucursal de la sesión para comprobar período, bodega, plantillas, integración, caja o banco, datos del emisor, serie SRI, vigencia de firma, IVA habitual y catálogo de retenciones. El diagnóstico contable reutiliza el control del diario. Las revisiones aplican los permisos del usuario y operan sobre los datos locales de Aitrol.
+
+Se verificaron ventas, compras, liquidaciones, retenciones e importaciones de saldos en PostgreSQL descartable. También se probó la consulta de Vicky con un asiento sin partidas y una venta sin asiento, la separación entre dos empresas y el retiro de avisos de serie e IVA al corregir la configuración de prueba. Edge verificó la consulta dentro del modal y el envío exclusivo del tipo de revisión.
+
+## Fases 10 a 20 · Inertia en el servidor nativo
+
+- 10. Productos mantiene su modal, la búsqueda y los filtros de estado, vencimiento y tamaño de página. Movimientos, ajustes y transferencias actualizan la tabla con visitas Inertia.
+- 11 y 12. Compras y Ventas utilizan el listado Inertia en documentos, retenciones, órdenes, cotizaciones, liquidaciones y notas gestionadas por el controlador comercial. La escritura y la autorización electrónica siguen en el servidor existente.
+- 13. Contabilidad y Tributario incorporan búsqueda en la página, navegación por secciones y revisión de campos obligatorios visibles en las páginas del panel compatibles.
+- 14 y 15. Los listados de Caja y bancos y RR. HH. conservan los filtros y el foco al consultar y paginar. Las fichas y los permisos siguen el flujo del servidor. La exportación de Caja utiliza los filtros de la última respuesta satisfactoria.
+- 16 a 19. Agenda, Ambulatorio, Emergencia, Hospitalización y reportes incorporan herramientas Vue de consulta local sobre los datos visibles. No se ocultan filas ni se envía la búsqueda local al servidor. No se modifican las impresiones ni las reglas clínicas.
+- 20. Control gradual por usuario, empresa y módulo, respuestas privadas en listados Inertia y recarga de la interfaz clásica ante cambios de versión. La cobertura es progresiva. Las operaciones de escritura, los documentos y los formularios especializados conservan sus controladores anteriores.
+
+Los interruptores del archivo compartido son INERTIA_ENABLED y los correspondientes a cada área en .env.example. Activar INERTIA_REPORTES por separado para las secciones con permiso de reportes. Compilar el cliente con `npm --prefix resources/js/inertia run build` y actualizar conjuntamente el binario Rust, `public/inertia-formularios.js`, los módulos `public/inertia-chunk-*.js`, `public/listados.js`, `public/tablas.js` y `public/tablas.css`. Reiniciar el servicio tras cambiar la configuración. El esquema del ERP sigue siendo compatible.
+
+Quedan pendientes la aceptación autenticada en el VPS, la migración completa de formularios especializados y la compilación del piloto aislado de Laravel Rust. La resolución DNS de index.crates.io sigue sin estar disponible en el entorno local.
+
+### Rendimiento y uso de las consultas
+
+El cliente Inertia se monta al terminar de preparar el documento, mientras se cargan las imágenes. Los listados evitan repetir la misma consulta y conservan las filas visibles durante la actualización. La búsqueda en la página reutiliza un índice en memoria que se reconstruye al cambiar el contenido. Los títulos de sección y los indicadores de registros se actualizan cuando cambian sus datos. La navegación entre coincidencias conserva el resultado seleccionado si sigue visible.
+
+Cada pantalla carga sus módulos JavaScript a demanda. El servidor permite reutilizar los archivos con huella de compilación y revalida el archivo de entrada. El piloto aislado conserva su paquete de un solo archivo. RR. HH., Caja y bancos, Compras y Ventas solicitan recargar los clientes Inertia desactualizados o desactivados antes de consultar las filas.
+
+Los resaltados de búsqueda omiten el nuevo recorrido de la tabla. El conteo se actualiza al ocultar o mostrar una fila. Su texto se escribe solo cuando cambia el total visible.
+
+En Recursos humanos, las solicitudes del diálogo de alta o edición reciben solo el contenido de la ficha. La misma autorización protege el fragmento y la ruta directa. En el servidor local, el alta entregó 22 468 bytes para el modal frente a 89 811 bytes para la página. El navegador cargó la ficha en el modal existente.
+
+Vue y TypeScript compilaron. En Edge local, cinco búsquedas sobre 250 filas realizaron dos recorridos del listado, incluido el necesario tras modificar el contenido. También se verificaron la activación con una imagen pendiente, las consultas duplicadas, la cancelación de una búsqueda lenta, el reintento tras HTTP 503 y el foco al paginar. «Nuevo empleado» se mantuvo en el modal al validar y guardar, con actualización posterior del listado. La comprobación de navegador usó respuestas simuladas.
+
+Pasaron 203 pruebas ordinarias de Rust y las integraciones de instalación y listados en PostgreSQL descartable. La integración autenticada verificó el fragmento de la ficha, el rechazo de alta para el perfil lector, la escritura autorizada, el aislamiento entre empresas y las respuestas de recarga con filtros conservados.
+
 ## Configuración compartida de Aitrol
 
 El ERP local comparte el archivo `.env` de la raíz entre PHP y Rust. El servicio nativo admite una ruta explícita en `AITROL_CONFIG_NATIVA`. En el VPS de pruebas se edita únicamente `/var/www/html/aitrol/.env`. La ruta `/etc/aitrol/rust.env` es un enlace simbólico al mismo archivo. El aviso de configuración de correo y pagos ahora distingue ambos casos. Los archivos de ejemplo y el piloto aislado no configuran el ERP.

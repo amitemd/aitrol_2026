@@ -191,7 +191,7 @@
             return {
                 key: 'lista', title: 'Tu empresa está lista para operar',
                 text: 'Completaste los pasos necesarios. Puedes añadir productos y servicios cuando quieras.',
-                quiet: !initial, focus: next,
+                quiet: !initial, focus: next, diagnostic: 'emision',
             };
         }
         const first = missing[0];
@@ -202,7 +202,7 @@
             text: 'Llevas ' + (steps.length - missing.length) + ' de ' + steps.length + ' pasos. ' +
                 (prepare ? 'Usa «Configurar mi empresa» para preparar las categorías y plantillas.' :
                     'Empecemos por ' + label(first) + '. ' + (label(first.querySelector('small')) || '')),
-            steps: missing.map(label), links: prepare ? [] : [first], focus: prepare ? next : null,
+            steps: missing.map(label), links: prepare ? [] : [first], focus: prepare ? next : null, diagnostic: 'emision',
         };
     }
 
@@ -211,12 +211,14 @@
         // Se reconoce el tipo de aviso en el navegador. El contenido original no se copia al diálogo.
         const rules = [
             [/permiso|acceso denegado/, 'Revisemos tu acceso', 'Comprueba la empresa y la sucursal. Pide al administrador que revise tu rol y las opciones de tu plan.'],
-            [/\biva\b|tarifa general/, 'Revisemos el IVA', 'Verifica el porcentaje o código y su vigencia para esta empresa. Si no puedes hacerlo, consulta al administrador.', 'configuracion.empresas.parametros'],
-            [/plantilla contable|plantillas contables/, 'Falta revisar una plantilla', 'Busca la categoría del producto y comprueba que tenga una plantilla activa con las cuentas requeridas.', 'inventarios.plantillas-contables.index'],
-            [/cuenta contable|integracion contable|contabilizacion/, 'Revisemos la configuración contable', 'Comprueba la cuenta vinculada a esta operación. Si tienes dudas, pide a tu contador que confirme la cuenta antes de continuar.', 'contabilidad.integraciones.index'],
-            [/periodo contable|periodo abierto|periodo cerrado/, 'Revisemos el período', 'Compara la fecha del documento con el período activo. Si está cerrado, pide a contabilidad que revise el caso.', 'contabilidad.periodos.index'],
-            [/bodega/, 'Revisemos la bodega', 'Comprueba si hay una bodega activa para esta empresa y selecciónala en el formulario.', 'inventarios.bodegas.index'],
-            [/sucursal/, 'Revisemos la sucursal', 'Comprueba la sucursal seleccionada en la barra superior y si está activa para esta empresa.', 'configuracion.sucursales.index'],
+            [/sin asiento|asientos?.*(inconsisten|descuadr|partidas invalidas|diferencia)|debe y haber/, 'Revisemos el asiento', 'Abre el documento de origen y comprueba el vínculo con su asiento. Si hay una diferencia, pide a contabilidad que revise las partidas.', 'contabilidad.asientos.index', 'contabilidad'],
+            [/\biva\b|tarifa general/, 'Revisemos el IVA', 'Verifica el porcentaje o código y su vigencia para esta empresa. Si no puedes hacerlo, consulta al administrador.', 'configuracion.empresas.parametros', 'emision'],
+            [/plantilla contable|plantillas contables/, 'Falta revisar una plantilla', 'Busca la categoría del producto y comprueba que tenga una plantilla activa con las cuentas requeridas.', 'inventarios.plantillas-contables.index', 'emision'],
+            [/cuenta contable|integracion contable|contabilizacion/, 'Revisemos la configuración contable', 'Comprueba la cuenta vinculada a esta operación. Si tienes dudas, pide a tu contador que confirme la cuenta antes de continuar.', 'contabilidad.integraciones.index', 'emision'],
+            [/periodo contable|periodo abierto|periodo cerrado/, 'Revisemos el período', 'Compara la fecha del documento con el período activo. Si está cerrado, pide a contabilidad que revise el caso.', 'contabilidad.periodos.index', 'emision'],
+            [/certificado|firma electronica|razon social|punto de emision|establecimiento sri|codigo.*retencion/, 'Revisemos los datos para emitir', 'Comprueba la información fiscal de tu empresa y la sucursal que seleccionaste para este documento.', 'configuracion.empresas.index', 'emision'],
+            [/bodega/, 'Revisemos la bodega', 'Comprueba si hay una bodega activa para esta empresa y selecciónala en el formulario.', 'inventarios.bodegas.index', 'emision'],
+            [/sucursal/, 'Revisemos la sucursal', 'Comprueba la sucursal seleccionada en la barra superior y si está activa para esta empresa.', 'configuracion.sucursales.index', 'emision'],
         ];
         const rule = rules.find(([pattern]) => pattern.test(message));
         const field = [...root.querySelectorAll('[aria-invalid="true"], .is-invalid')].find(visible);
@@ -226,6 +228,7 @@
                 'Te muestro dónde está el aviso. Si necesitas ayuda, puedes preparar un reporte con los pasos que seguiste.'),
             focus: field || notice, focusLabel: field ? 'Ir al campo' : 'Ver aviso',
             links: rule?.[3] ? [navigation(rule[3])] : [],
+            diagnostic: rule?.[4],
         };
     }
 
@@ -250,7 +253,7 @@
             key: 'empresa-' + topics.join('-'), title, steps,
             text: 'Vamos paso a paso. Cuando guardes los cambios, vuelve aquí y pulsa «Actualizar revisión».',
             links: [pending.querySelector('[data-faustito-actualizar]')],
-            focus: other.length ? next : null,
+            focus: other.length ? next : null, diagnostic: 'emision',
         };
     }
 
@@ -273,6 +276,7 @@
                 additional: companySteps(pending).filter((step) => step.topic !== 'iva' || !key.startsWith('iva-')),
                 links: [...guide.querySelectorAll('a[data-faustito-accion]')],
                 focus: retry ? next : root.querySelector('[data-faustito-observaciones] summary'),
+                diagnostic: 'emision',
             };
         }
         const config = root.querySelector('[data-faustito-config]');
@@ -285,13 +289,14 @@
             steps: ['Si falta, pulsa «Nueva tarifa». En Concepto elige IVA y en Unidad de cálculo, Porcentaje.',
                 'Completa el código, la descripción, la tarifa y la fecha de inicio según lo confirmado con tu contador.',
                 'Después de guardar, vuelve a la revisión del archivo y pulsa «Volver a validar».'],
-            focus: rate, focusLabel: 'Ubicar «Nueva tarifa»',
+            focus: rate, focusLabel: 'Ubicar «Nueva tarifa»', diagnostic: 'emision',
         };
         const start = root.querySelector('[data-faustito-inicio]');
         if (start) return {
             key: 'inicio', title: '¿Por dónde empezamos?', quiet: !start.open,
             text: 'Elige una tarea y te acompaño. Puedes volver a pulsar mi avatar cuando necesites ayuda.',
             links: [...start.querySelectorAll('a[data-workspace-link]')],
+            diagnostic: 'emision',
         };
     }
 
@@ -311,6 +316,58 @@
             if (!root || root !== activeRoot || !link.isConnected) return;
             dialog.close();
             link.click();
+        });
+    }
+
+    function vickyDiagnostic(actions, result, topic) {
+        if (!topic || !document.querySelector('[data-vicky-open]')) return;
+        const output = document.createElement('div');
+        output.className = 'faustito-diagnostic';
+        output.setAttribute('role', 'status');
+        result.append(output);
+        button(actions, 'Revisar con Vicky', async (event) => {
+            const control = event.currentTarget;
+            const root = activeRoot;
+            const current = () => dialog.open && output.isConnected && root === activeRoot && root === screen();
+            if (!current()) return;
+            control.disabled = true;
+            output.textContent = 'Estoy revisando la configuración con Vicky…';
+            try {
+                const response = await fetch('/asistente/vicky', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ diagnostico: topic }),
+                });
+                if (!current()) return;
+                if (response.status === 403) {
+                    output.textContent = 'Pide a tu administrador que haga esta revisión con los permisos de la empresa.';
+                    return;
+                }
+                if (!response.ok) throw new Error();
+                const data = await response.json();
+                if (!current()) return;
+                if (typeof data.respuesta !== 'string') throw new Error();
+                if (Array.isArray(data.pendientes) && data.pendientes.length) {
+                    const list = document.createElement('ul');
+                    for (const next of data.pendientes) {
+                        const item = document.createElement('li');
+                        item.textContent = next;
+                        list.append(item);
+                    }
+                    output.replaceChildren('Estos son los pasos que podemos revisar juntos.', list);
+                } else {
+                    output.textContent = data.respuesta;
+                }
+                if (data.destino?.ruta && /^[a-z0-9.-]+$/.test(data.destino.ruta)) {
+                    const link = navigation(data.destino.ruta);
+                    if (link) linkAction(output, link, 'Abrir ' + data.destino.titulo);
+                }
+            } catch {
+                if (current()) output.textContent = 'Por ahora no pude hacer la revisión. Puedes seguir los pasos de arriba o volver a intentarlo.';
+            } finally {
+                control.disabled = false;
+            }
         });
     }
 
@@ -350,7 +407,9 @@
                 dialog.close();
             });
         }
-        context.append(actions);
+        const result = document.createElement('div');
+        vickyDiagnostic(actions, result, guide.diagnostic);
+        context.append(actions, result);
         if (guide.additional?.length) {
             const other = document.createElement('h4');
             other.className = 'faustito-additional';

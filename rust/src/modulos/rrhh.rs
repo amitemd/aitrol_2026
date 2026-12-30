@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, OriginalUri, Path, Query, Request, State},
-    http::{HeaderMap, StatusCode, Uri, header},
-    response::{IntoResponse, Redirect, Response},
+    http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, patch, post},
 };
 use mysql::{Params, Value as Sql};
@@ -367,6 +367,9 @@ async fn indice(
                         "La búsqueda admite hasta 100 caracteres.",
                     ));
                 }
+                if let Some(recarga) = sesion.recarga_listado(s.permiso, s.ruta, &filtros) {
+                    return Ok(recarga);
+                }
                 let pagina = numero_pagina(&filtros);
                 let (filas, total) = listado(db, alcance, s, q, pagina)?;
                 vistas::listado(
@@ -379,12 +382,12 @@ async fn indice(
                     &super::panel::infraestructura::fecha(db)?.0,
                 )
             };
-            sesion.pagina(
-                db,
-                &format!("{} | Recursos humanos", s.titulo),
-                s.permiso,
-                &html,
-            )
+            let titulo = format!("{} | Recursos humanos", s.titulo);
+            if matches!(s.clave, "panel" | "reportes") {
+                sesion.pagina(db, &titulo, s.permiso, &html)
+            } else {
+                sesion.listado(db, &titulo, s.permiso, s.ruta, &filtros, html)
+            }
         },
     )
     .await
@@ -450,6 +453,7 @@ async fn formulario_editar(
 }
 
 async fn formulario(estado: Estado, headers: HeaderMap, s: Seccion, id: Option<u64>) -> Response {
+    let fragmento = headers.get("x-aitrol-fragmento").is_some_and(|valor| valor == "contenido");
     let accion = if id.is_some() {
         "actualizar"
     } else {
@@ -472,12 +476,14 @@ async fn formulario(estado: Estado, headers: HeaderMap, s: Seccion, id: Option<u
             } else {
                 "Nuevo registro"
             };
-            sesion.pagina(
-                db,
-                &format!("{titulo} | Recursos humanos"),
-                s.permiso,
-                &contenido,
-            )
+            let mut respuesta = if fragmento {
+                Html(contenido).into_response()
+            } else {
+                sesion.pagina(db, &format!("{titulo} | Recursos humanos"), s.permiso, &contenido)?
+            };
+            respuesta.headers_mut().append(header::VARY, HeaderValue::from_static("X-Aitrol-Fragmento"));
+            respuesta.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+            Ok(respuesta)
         },
     )
     .await

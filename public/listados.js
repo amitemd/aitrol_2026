@@ -133,17 +133,32 @@
         const controller = precarga?.controller ?? new AbortController();
         listRequest = controller;
         terminarCarga?.();
-        const tabla = list.querySelector('table');
+        const visitar = list.aitrolDirectorio?.visitar;
+        const tabla = visitar ? null : list.querySelector('table');
         terminarCarga = tabla ? window.aitrolCargaTabla?.(tabla) : undefined;
         list.setAttribute('aria-busy', 'true');
         try {
-            const page = await loadHtml(url, controller.signal, cabecerasListado, precarga?.response);
+            const page = visitar
+                ? await visitar(url, controller.signal)
+                : await loadHtml(url, controller.signal, cabecerasListado, precarga?.response);
             const objetivo = soloResultados && !listadoProductos ? '[data-workspace-resultados]' : selectorResultados;
             const updated = page.querySelector(objetivo);
             if (!updated) throw new Error('No se pudo cargar el listado.');
             if (controller.signal.aborted) return;
             const destino = listadoProductos || soloResultados ? list.querySelector(objetivo) : list;
-            if (list.aitrolDirectorio?.activo && destino === list) {
+            if (visitar && destino === list) {
+                const filtro = list.querySelector(':scope > form[data-ajax-search]');
+                const nuevo = updated.querySelector(':scope > form[data-ajax-search]');
+                if (!filtro || !nuevo) throw new Error('No se pudo recuperar el filtro de documentos.');
+                const exportar = filtro.querySelector('a[href*="/exportar?"]');
+                const exportarActualizado = nuevo.querySelector('a[href*="/exportar?"]');
+                if (exportar && exportarActualizado) exportar.href = exportarActualizado.href;
+                nuevo.remove();
+                for (const nodo of [...list.childNodes]) {
+                    if (nodo !== filtro) nodo.remove();
+                }
+                list.append(...updated.childNodes);
+            } else if (list.aitrolDirectorio?.activo && destino === list) {
                 const cabecera = list.querySelector(':scope > .card-header');
                 const nueva = updated.querySelector(':scope > .card-header');
                 if (!cabecera || !nueva || !page.querySelector('#aitrol-directorio')) {
@@ -157,9 +172,9 @@
             } else {
                 destino.replaceChildren(...updated.childNodes);
             }
-            if ((listadoProductos || list.aitrolDirectorio?.activo) && status.classList.contains('alert-danger')) status.hidden = true;
+            if ((visitar || listadoProductos || list.aitrolDirectorio?.activo) && status.classList.contains('alert-danger')) status.hidden = true;
             listUrl = url;
-            history.replaceState(history.state, '', url);
+            if (!visitar) history.replaceState(history.state, '', url);
             list.dispatchEvent(new Event('aitrol:listado-actualizado', { bubbles: true }));
             return true;
         } catch (error) {
@@ -190,12 +205,25 @@
     if (list && document.getElementById('aitrol-directorio')) {
         list.aitrolDirectorio = {
             activo: false,
-            buscar: url => loadList(url),
+            buscar(url) {
+                if (this.visitar && !list.hasAttribute('aria-busy') &&
+                    (status.hidden || !status.classList.contains('alert-danger')) &&
+                    claveConsulta(url) === claveConsulta(listUrl)) return Promise.resolve(true);
+                return loadList(url);
+            },
             actualizar: () => loadList(listUrl),
             cancelar() {
                 listRequest?.abort();
             },
         };
+    }
+
+    function claveConsulta(url) {
+        const clave = new URL(url);
+        clave.hash = '';
+        if (clave.searchParams.get('page') === '1') clave.searchParams.delete('page');
+        clave.searchParams.sort();
+        return clave.href;
     }
 
     async function openForm(link, continuar = false) {
@@ -383,6 +411,15 @@
         } else if (list?.contains(link)) {
             event.preventDefault();
             const url = new URL(link.href);
+            if (list.aitrolDirectorio?.visitar && link.closest('.pagination')) {
+                const form = list.querySelector('[data-ajax-search]');
+                const parametros = urlBusqueda(form).searchParams;
+                if ([...form.elements].some(campo => campo.name && campo.name !== 'page' &&
+                    (parametros.get(campo.name) ?? '') !== (url.searchParams.get(campo.name) ?? ''))) {
+                    form.requestSubmit();
+                    return;
+                }
+            }
             if (list.aitrolDirectorio?.activo) {
                 const seleccion = urlBusqueda(list.querySelector('[data-ajax-search]'));
                 const filtros = listadoProductos ? ['q', 'activo', 'vencimiento_hasta'] : ['q'];

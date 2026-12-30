@@ -1164,6 +1164,20 @@ mod pruebas {
         );
         db.exec_drop("UPDATE co_periodos SET cerrado_at = NULL", ())
             .unwrap();
+        db.exec_drop("UPDATE co_lineas SET haber=62 WHERE id_asiento=? AND id_cuenta=102", (asiento,)).unwrap();
+        assert!(matches!(
+            anular(&mut db, &ambito),
+            Err(Error::Conflicto(mensaje)) if mensaje.contains("asiento original tiene inconsistencias")
+        ));
+        assert_eq!(db.exec_first::<bool, _>(
+            "SELECT anulado_at IS NULL FROM com_documentos WHERE id=?",
+            (guardada.id,),
+        ).unwrap(), Some(true));
+        assert_eq!(db.exec_first::<u64, _>(
+            "SELECT COUNT(*) FROM co_asientos WHERE id_empresa=1 AND id_reversa_de=?",
+            (asiento,),
+        ).unwrap(), Some(0));
+        db.exec_drop("UPDATE co_lineas SET haber=63 WHERE id_asiento=? AND id_cuenta=102", (asiento,)).unwrap();
         assert_eq!(anular(&mut db, &ambito).unwrap(), Some(true));
         assert!(matches!(anular(&mut db, &ambito), Err(Error::Conflicto(_))));
         let reversa: Vec<(u64, u64, u64)> = db
