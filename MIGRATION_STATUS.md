@@ -1,5 +1,9 @@
 # Estado de la migración
 
+## Alta de empleados desde el listado
+
+«Nuevo empleado» abre la ficha completa en el diálogo compartido de RR. HH. La ruta directa de creación queda disponible. Se mantienen los permisos, los adjuntos y el procesamiento del servidor. El cambio requiere actualizar el binario Rust.
+
 ## Fase 6 de roles, permisos y ubicaciones
 
 El servicio Rust nativo monta Administracion/Permisos para gestionar roles y excepciones por usuario. Vue filtra los controles existentes por texto y estado. Ocultar una opción mantiene su valor durante el envío. La creación y edición conservan los destinos y validaciones del servidor. Tras guardar se vuelve al listado correspondiente. La eliminación conserva su confirmación HTML independiente.

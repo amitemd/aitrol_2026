@@ -26,7 +26,7 @@ fn cabecera(s: Seccion, crear: bool) -> String {
         s.icono, s.titulo
     );
     if crear {
-        let apertura = if matches!(s.clave, "empleados" | "prestamos") {
+        let apertura = if s.clave == "prestamos" {
             format!(r#"data-workspace-link="rrhh.{}.create" data-workspace-label="{}" data-workspace-forward"#, s.clave, s.alta)
         } else {
             format!(r#"data-ajax-open="{}""#, s.alta)
@@ -964,4 +964,21 @@ pub(super) fn rol(fila: &Value) -> Result<String, Error> {
     write!(html, r#"</tbody><tfoot><tr><th scope="row" colspan="2">Neto</th><td class="text-end fw-semibold">USD {}</td></tr>
         </tfoot></table></div></section>{FIN}"#, importe(numero(fila, "neto"))).unwrap();
     Ok(html)
+}
+
+#[cfg(test)]
+mod pruebas_cabecera {
+    use super::*;
+
+    #[test]
+    fn nuevo_empleado_abre_la_ficha_modal_solo_con_permiso_de_alta() {
+        let empleados = seccion("empleados").unwrap();
+        let enlace = cabecera(empleados, true);
+        assert!(enlace.contains(r#"href="/rrhh/empleados/crear""#));
+        assert!(enlace.contains(r#"data-ajax-open="Nuevo empleado""#));
+        assert!(!enlace.contains("data-workspace-link"));
+        assert!(!cabecera(empleados, false).contains("/crear"));
+        let prestamos = cabecera(seccion("prestamos").unwrap(), true);
+        assert!(prestamos.contains(r#"data-workspace-link="rrhh.prestamos.create""#));
+    }
 }

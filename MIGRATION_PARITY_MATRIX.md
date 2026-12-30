@@ -1,5 +1,11 @@
 # Matriz de paridad HTTP
 
+## Alta de empleados
+
+| Ruta | Cambio | Verificación |
+| --- | --- | --- |
+| GET /rrhh/empleados y GET /rrhh/empleados/crear | El botón de alta abre el formulario existente en el modal del listado. Préstamos mantiene la apertura en pestaña. | Pasaron las dos pruebas Rust de RR. HH. En Edge con una ficha simulada dentro de una pestaña se verificaron las cinco secciones, cancelar, reabrir, validación, envío de archivos y actualización con filtro. Queda pendiente el alta autenticada en el VPS. |
+
 ## Fases 6 y 7 de administración
 
 | Flujo | Evidencia local | Verificación pendiente |
