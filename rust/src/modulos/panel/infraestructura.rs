@@ -147,7 +147,7 @@ impl Cuenta {
             return Ok(None);
         };
         if let Some(id_empresa)=id_empresa_activa {
-            if !crate::modulos::saas::datos::empresa_vigente(db,id_empresa)? {return Ok(None);}
+            if !(global && administrador) && !crate::modulos::saas::datos::empresa_vigente(db,id_empresa)? {return Ok(None);}
         }
         let titular=crate::modulos::saas::datos::titular_secundario(db,id)?;
         if titular.is_none() && crate::modulos::saas::datos::es_secundaria(db,id)? {return Ok(None);}

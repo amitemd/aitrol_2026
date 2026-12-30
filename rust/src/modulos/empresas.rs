@@ -122,7 +122,13 @@ impl From<mysql::Error> for Error {
 
 pub fn registrar(db: &mut Conexion, usuario: u64, datos: Registro<'_>) -> Result<(), Error> {
     db.escritura(|db| {
-        if super::saas::datos::es_cuenta(db,usuario)? || super::saas::datos::ruc_reservado(db,datos.ruc)? {
+        if super::saas::datos::es_cuenta(db,usuario)? && !db.exec_first::<bool, _>(
+            "SELECT is_admin AND is_admin_global FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave FOR UPDATE",
+            (usuario,),
+        )?.unwrap_or(false) {
+            return Err(Error::CuentaInvalida);
+        }
+        if super::saas::datos::ruc_reservado(db,datos.ruc)? {
             return Err(Error::CuentaInvalida);
         }
         registrar_en(db, usuario, datos)

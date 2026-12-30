@@ -120,7 +120,7 @@ pub(super) fn acceso_limitado(
     usuario: u64,
 ) -> mysql::Result<Option<AccesoLimitado>> {
     let cuenta = db.exec_first::<(u64, Option<u64>), _>(
-        "SELECT id,id_empresa FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave",
+        "SELECT id,id_empresa FROM users WHERE id=? AND activo AND NOT debe_cambiar_clave AND NOT (is_admin AND is_admin_global)",
         (usuario,),
     )?;
     Ok(match cuenta {
@@ -359,6 +359,7 @@ pub(super) fn configurar_acceso(db: &mut Conexion, c: &Cuenta, d: &HashMap<Strin
 
 #[derive(Clone)]
 pub(super) struct Plan {
+    pub detalle: Vec<String>,
     pub codigo: String,
     pub meses: u16,
     pub monto: u64,
@@ -379,19 +380,25 @@ impl From<FilaPlan> for Plan {
             gravado,
             impuesto,
             activo,
+            detalle: Vec::new(),
             condiciones: Condiciones::leer(condiciones.as_deref()),
         }
     }
 }
 
 pub(super) fn planes(db: &mut Conexion) -> Result<Vec<Plan>, Error> {
+    let catalogo = planes::catalogo(db)?;
     Ok(db
         .exec::<FilaPlan, _>(
             format!("{SQL_PLANES} ORDER BY meses,codigo"),
             (),
         )?
         .into_iter()
-        .map(Plan::from)
+        .map(|fila| {
+            let mut plan = Plan::from(fila);
+            plan.detalle = planes::detalle_modulos(&catalogo, &plan.condiciones);
+            plan
+        })
         .collect())
 }
 
@@ -523,7 +530,7 @@ pub(super) fn cambiar(db: &mut Conexion, c: &Cuenta, empresa: u64) -> Result<u64
     if !c.verificada {
         return Err(Error::Prohibido);
     }
-    if !empresa_vigente(db, empresa)? {
+    if !(c.global && c.empresa == Some(empresa)) && !empresa_vigente(db, empresa)? {
         return Err(Error::Campo(
             "Renueva la suscripción para abrir esta empresa.",
         ));

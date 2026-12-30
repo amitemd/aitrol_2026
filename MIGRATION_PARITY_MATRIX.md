@@ -14,6 +14,8 @@ Compilación local con 797 módulos y verificación de 21 archivos enlazados. El
 | Preparación de la empresa | Revisión de solo lectura por empresa y sucursal con pasos según pendientes de operación, contabilidad y emisión electrónica. |
 | Faustito y Vicky | Una revisión desde el modal envía únicamente el tema elegido. Los pasos y enlaces autorizados aparecen dentro del mismo modal. |
 
+La compilación final pasó las pruebas de venta, compras y liquidaciones, retenciones, importación de saldos y diagnóstico HTTP con PostgreSQL descartable. La prueba ampliada completó las comprobaciones de reversión manual y posteriormente se detuvo en una petición de Ambulatorio redirigida al inicio de sesión. El flujo de Faustito se verificó en Edge.
+
 ## Fases 10 a 20 · Comprobaciones locales de Inertia
 
 | Flujo | Evidencia | Alcance |

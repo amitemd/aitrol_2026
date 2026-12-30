@@ -328,6 +328,9 @@ async fn formulario_empresa(State(estado): State<Estado>, h: HeaderMap) -> Respo
         return Redirect::to("/registro").into_response();
     }
     atender(estado, h, false, |db, c, estado, idioma| {
+        if c.global {
+            return Ok(Redirect::to("/").into_response());
+        }
         let banco = bancos::vigente(db)?.is_some();
         if !c.verificada {
             return Ok(vista::vincular(

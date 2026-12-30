@@ -188,7 +188,7 @@ fn resumen_plan(condiciones: &Condiciones) -> String {
 
 fn mostrar_condiciones(html: &mut String, condiciones: &Condiciones) {
     write!(html, r#"<p class="small text-body-secondary mb-1">{}</p>"#, resumen_plan(condiciones)).unwrap();
-    mostrar_modulos(html, condiciones);
+    mostrar_modulos(html, condiciones, &[]);
 }
 
 #[derive(Default)]

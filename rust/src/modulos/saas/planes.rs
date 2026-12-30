@@ -31,6 +31,29 @@ pub(super) struct Condiciones {
     pub opciones: Option<Vec<(u64, String)>>,
 }
 
+// Solo para la presentación. Los permisos y las condiciones guardadas conservan sus IDs.
+pub(super) fn detalle_modulos(catalogo: &[Opcion], condiciones: &Condiciones) -> Vec<String> {
+    let por_id: HashMap<_, _> = catalogo.iter().map(|o| (o.id, o)).collect();
+    let mut detalle = Vec::new();
+    for opcion in catalogo {
+        let mut ruta = Vec::new();
+        let mut incluida = condiciones.opciones.is_none();
+        let mut actual = Some(opcion.id);
+        while let Some(id) = actual {
+            let Some(nodo) = por_id.get(&id) else { break };
+            if ruta.len() >= catalogo.len() { break; }
+            incluida |= condiciones.opciones.as_ref().is_some_and(|lista| lista.iter().any(|(clave, _)| *clave == id));
+            ruta.push(nodo.nombre.as_str());
+            actual = nodo.padre;
+        }
+        if actual.is_none() && incluida {
+            ruta.reverse();
+            detalle.push(ruta.join(" / "));
+        }
+    }
+    detalle
+}
+
 impl Condiciones {
     pub fn nombre(&self, meses: u16) -> &str {
         if self.nombre.is_empty() {
