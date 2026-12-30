@@ -77,12 +77,32 @@ window.addEventListener('load', async () => {
         await wait();
         check(bubble.hidden, 'Cierre sin repeticiones');
         get('.faustito-launcher').click();
-        const analyze = [...guide.querySelectorAll('.faustito-actions button')].find(b => b.textContent === 'Revisar con Vicky');
-        analyze.click();
         await wait();
         check(dialog.open && !get('#vicky-chat').open, 'Diagnóstico en el mismo modal de Faustito');
-        check(guide.querySelector('[role=status]').textContent.includes('Revisa las cuentas de prueba.'), 'Pasos devueltos por Vicky');
+        check(guide.querySelector('[role=status]').textContent.includes('Revisa las cuentas de prueba.'), 'Revisión automática al abrir el aviso');
         check(!guide.textContent.includes('Dato privado'), 'El aviso original no se incluye en el diagnóstico');
+        const conversation = get('.faustito-conversation');
+        const question = get('#faustito-query');
+        const send = value => { question.value = value; question.form.requestSubmit(); };
+        send('¿Y ahora qué hago?');
+        await wait();
+        check(conversation.querySelector('strong')?.textContent === 'Integra las cuentas' &&
+            !conversation.querySelector('img') && dialog.open, 'Seguimiento de Vicky en el mismo modal, como texto seguro');
+        send('¿Cuánto vendí este mes?');
+        await wait();
+        check(conversation.textContent.includes('Tu usuario no tiene permiso') && question.value.includes('Cuánto'),
+            'Los errores de permiso se explican y la pregunta queda disponible');
+        get('[data-faustito-topic="importaciones"]').click();
+        await wait();
+        check(get('.faustito-results').textContent.includes('historial de importaciones'),
+            'Si Vicky está indisponible, Faustito conserva la guía de importaciones');
+        send('Necesito una respuesta lenta');
+        await wait();
+        dialog.close();
+        await wait();
+        get('.faustito-launcher').click();
+        await wait();
+        check(!conversation.textContent.includes('respuesta tardía') && !question.value, 'La conversación se limpia y descarta la respuesta al cerrar');
         settings.querySelector('input[type=checkbox]').checked = false;
         settings.querySelector('form').requestSubmit();
         dialog.close();
@@ -141,7 +161,21 @@ const server = createServer(async (req, res) => {
             if (body !== JSON.stringify({diagnostico: 'emision'})) {
                 res.writeHead(400).end(JSON.stringify({ respuesta: 'El diagnóstico recibió datos inesperados.' }));
             } else {
-                res.end(JSON.stringify({ respuesta: 'Quedan pasos pendientes.', pendientes: ['Revisa las cuentas de prueba.'] }));
+                res.end(JSON.stringify({ respuesta: 'Quedan pasos pendientes.', tema: 'emision', pendientes: ['Revisa las cuentas de prueba.'] }));
+            }
+        } else if (datos.asistente === 'faustito') {
+            if (Object.keys(datos).sort().join() !== 'asistente,pregunta,tema_anterior') {
+                res.writeHead(400).end(JSON.stringify({ message: 'El mensaje adjuntó campos inesperados.' }));
+            } else if (datos.pregunta === '¿Y ahora qué hago?' && datos.tema_anterior === 'emision') {
+                res.end(JSON.stringify({ respuesta: '**Integra las cuentas**. <img src=x>', tema: 'emision' }));
+            } else if (datos.pregunta === '¿Cuánto vendí este mes?') {
+                res.writeHead(403).end();
+            } else if (datos.pregunta === '¿Dónde reviso los errores de importaciones?') {
+                res.writeHead(503).end();
+            } else if (datos.pregunta === 'Necesito una respuesta lenta') {
+                setTimeout(() => res.end(JSON.stringify({ respuesta: 'respuesta tardía' })), 1200);
+            } else {
+                res.writeHead(422).end(JSON.stringify({ message: 'Pregunta inesperada.' }));
             }
         } else {
             res.end(JSON.stringify({ respuesta: 'Te acompaño en la configuración inicial.' }));
@@ -169,7 +203,7 @@ const timeout = setTimeout(() => finish('El navegador no respondió'), 30000);
 browser.on('error', error => finish(error.message));
 try {
     assert.equal(await result, '');
-    console.log('Guía de empresa, importación, permisos, preferencias y diagnóstico de Vicky verificados.');
+    console.log('Diagnóstico automático, conversación con Vicky, permisos, privacidad y preferencias verificados.');
 } finally {
     clearTimeout(timeout);
     browser.kill();

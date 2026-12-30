@@ -2152,19 +2152,22 @@ async fn rutas_finales_documentos_clinica_vicky_e_infraestructura_en_postgresql(
         let sin_asiento = insertar_id(&mut db,
             "INSERT INTO com_documentos(id_empresa,id_sucursal,modulo,tipo,numero,id_cliente,tercero,fecha,subtotal,impuesto,total) VALUES (?,?,'ventas','documentos','001-001-000009000',?,'Venta pendiente del diario',?,100,0,100)",
             (propia,matriz,cliente,&hoy)).unwrap();
-        let revision = diagnostico(&sesion, "contabilidad", 200);
+        let consulta_faustito = |credencial: &str, pregunta: &str, tema, estado| web("POST", vicky, credencial,
+            json!({"asistente":"faustito","pregunta":pregunta,"tema_anterior":tema}), estado);
+        let revision = consulta_faustito(&sesion, "¿Y ahora qué hago?", "contabilidad", 200);
         assert_eq!(revision["control"], json!({"inconsistentes":1,"sin_asiento":1}));
         assert!(revision["respuesta"].as_str().unwrap().contains("N.º 900"));
         assert!(revision["respuesta"].as_str().unwrap().contains("Ventas (1)"));
         let auditoria_ajena = web("POST", vicky, &externa, json!({"diagnostico":"contabilidad","id_empresa":propia}),200);
         assert_eq!(auditoria_ajena["control"], json!({"inconsistentes":0,"sin_asiento":0}));
-        diagnostico(&restringida, "contabilidad", 403);
+        consulta_faustito(&restringida, "¿Y ahora qué hago?", "contabilidad", 403);
         diagnostico(&restringida, "emision", 403);
         diagnostico(&sesion, "otro", 422);
         db.exec_drop("DELETE FROM co_asientos WHERE id_empresa=? AND id=?", (propia,sin_partidas)).unwrap();
         db.exec_drop("DELETE FROM com_documentos WHERE id_empresa=? AND id=?", (propia,sin_asiento)).unwrap();
 
-        let emision = diagnostico(&sesion, "emision", 200);
+        let emision = consulta_faustito(&sesion, "No me deja facturar", "", 200);
+        assert_eq!(emision["tema"], "emision");
         let pendientes = emision["pendientes"].to_string();
         assert!(pendientes.contains("punto de emisión") && pendientes.contains("firma electrónica") && pendientes.contains("tarifa activa y vigente"));
         assert!(pendientes.contains("integración contable") && !pendientes.contains("período contable"));
@@ -2175,6 +2178,8 @@ async fn rutas_finales_documentos_clinica_vicky_e_infraestructura_en_postgresql(
         assert!(!pendientes.contains("punto de emisión") && !pendientes.contains("tarifa activa y vigente"));
         let pendientes_ajenos = diagnostico(&externa, "emision", 200)["pendientes"].to_string();
         assert!(pendientes_ajenos.contains("punto de emisión") && pendientes_ajenos.contains("tarifa activa y vigente"));
+        let solicitud_correo = consulta_faustito(&sesion, "Redacta un correo", "", 200);
+        assert!(solicitud_correo["componer_correo"].is_null());
 
         let guia=web("POST","/asistente/vicky",&sesion,json!({"pregunta":"Cómo funciona contabilidad"}),200);
         let consulta_id=guia["consulta_id"].as_str().unwrap();

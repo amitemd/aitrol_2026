@@ -203,6 +203,7 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
         Ok(datos) => datos,
         Err(error) => return error,
     };
+    let faustito = datos["asistente"].as_str() == Some("faustito");
     let consulta = match datos.get("diagnostico") {
         Some(tema) => match tema.as_str() {
             Some("contabilidad") => ConsultaVicky::AsientosDescuadrados,
@@ -213,7 +214,8 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
             let Some(pregunta) = datos["pregunta"].as_str().map(str::trim)
                 .filter(|p| !p.is_empty() && p.chars().count() <= 1000 && !p.contains('\0'))
             else { return crate::nativo::error_json(StatusCode::UNPROCESSABLE_ENTITY,"pregunta","Escribe una pregunta de hasta 1000 caracteres."); };
-            reconocer(pregunta)
+            let anterior = if faustito { datos["tema_anterior"].as_str() } else { None };
+            reconocer(pregunta, anterior)
         }
     };
     let acceso = if matches!(consulta, ConsultaVicky::Comercial(..) | ConsultaVicky::Bancos | ConsultaVicky::Cartera(_)) {
@@ -229,7 +231,10 @@ async fn consultar(State(estado): State<Estado>, headers: HeaderMap, solicitud: 
         if !app.admitir_consulta_vicky(sesion.cuenta.usuario.id) {
             return Err(Error::Estado(StatusCode::TOO_MANY_REQUESTS));
         }
-        if configuracion_pendiente(&sesion) && !matches!(consulta_db, ConsultaVicky::PreparacionFiscal) {
+        if faustito && matches!(consulta_db, ConsultaVicky::Correo) {
+            return Ok(Json(json!({"respuesta":"Puedo ayudarte a revisar lo que pasó. Si quieres preparar un correo, abre el asistente de Vicky desde el panel."})).into_response());
+        }
+        if configuracion_pendiente(&sesion) && !matches!(consulta_db, ConsultaVicky::PreparacionFiscal | ConsultaVicky::Social(_)) {
             if !matches!(consulta_db, ConsultaVicky::Ayuda | ConsultaVicky::Estado) {
                 return Err(Error::Conflicto("Completa la configuración inicial de la empresa para usar esta consulta."));
             }
@@ -404,6 +409,7 @@ const INICIO: Enlace = Enlace {
 #[derive(Clone)]
 enum ConsultaVicky {
     Ayuda,
+    Social(&'static str),
     Correo,
     Estado,
     Navegar(Enlace),
@@ -430,12 +436,12 @@ impl ConsultaVicky {
             Self::Cartera(false) => Some(PERMISO_PAGAR),
             Self::Resultados => Some(PERMISO_RESULTADOS),
             Self::AsientosDescuadrados => Some(PERMISO_ASIENTOS),
-            Self::Ayuda | Self::Estado | Self::Correo | Self::PreparacionFiscal => None,
+            Self::Ayuda | Self::Social(_) | Self::Estado | Self::Correo | Self::PreparacionFiscal => None,
         }
     }
 }
 
-fn reconocer(pregunta: &str) -> ConsultaVicky {
+fn reconocer(pregunta: &str, anterior: Option<&str>) -> ConsultaVicky {
     use ConsultaVicky::*;
     let texto: String = pregunta.to_lowercase().chars().map(|c| match c {
         'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' | 'ü' => 'u', 'ñ' => 'n',
@@ -443,17 +449,37 @@ fn reconocer(pregunta: &str) -> ConsultaVicky {
         _ => ' ',
     }).collect();
     let texto = texto.split_whitespace().collect::<Vec<_>>().join(" ");
+    match texto.as_str() {
+        "hola" | "hola faustito" | "hola vicky" | "buenos dias" | "buenas tardes" | "buenas noches" => {
+            return Social("¡Hola! Cuéntame qué estabas intentando hacer y lo revisamos paso a paso.");
+        }
+        "gracias" | "muchas gracias" | "gracias faustito" | "gracias vicky" | "gracias por la ayuda" => {
+            return Social("Con gusto. Si surge otra duda, la revisamos juntos.");
+        }
+        "y ahora que hago" | "como lo resuelvo" | "como lo corrijo" | "por donde empiezo"
+        | "que hago ahora" | "y que hago ahora" | "puedes volver a revisar" | "ya esta listo" => {
+            return match anterior {
+                Some("emision") => PreparacionFiscal,
+                Some("contabilidad") => AsientosDescuadrados,
+                _ => Social("Vamos paso a paso. ¿Estabas por emitir un comprobante, registrar una compra o revisar un asiento?"),
+            };
+        }
+        _ => {}
+    }
     let tiene = |palabras: &[&str]| palabras.iter().any(|palabra| texto.contains(palabra));
     let guia = tiene(&["como funciona", "como uso", "guia", "explica", "ejemplo"]);
     let consulta = tiene(&["cuanto", "cuantos", "total", "cuenta", "contar"]);
     let anio = tiene(&["ano", "anual"]);
     if tiene(&["correo","email"])&&tiene(&["redact","prepar","envi","compon","escrib"]) {return Correo;}
-    if tiene(&["edita", "actualiza", "elimina", "borra", "envia", "registrar", "crea"]) {
+    if tiene(&["edita", "actualiza", "elimina", "borra", "envia", "crea"]) {
         return Ayuda;
     }
     if tiene(&["estado de vicky", "conexion de vicky"]) { return Estado; }
-    if tiene(&["asiento"]) && tiene(&["descuadr", "no cuadr", "sin cuadr", "diferencia", "sin asiento", "trazabilidad"]) { return AsientosDescuadrados; }
-    if tiene(&["revisa", "falta", "listo", "preparad"]) && tiene(&["facturar", "emitir retencion", "configuracion fiscal"]) { return PreparacionFiscal; }
+    if tiene(&["asiento"]) && tiene(&["descuadr", "no cuadr", "sin cuadr", "diferencia", "sin asiento", "trazabilidad", "inconsistente"]) { return AsientosDescuadrados; }
+    if tiene(&["revisa", "falta", "listo", "preparad", "no puedo", "no me deja", "error", "problema", "vigente", "configur"])
+        && tiene(&["factur", "retencion", "configuracion fiscal", "iva", "punto de emision", "firma electronica", "periodo contable"])
+    { return PreparacionFiscal; }
+    if tiene(&["registrar"]) { return Ayuda; }
     if tiene(&["estado de resultado"]) { return Resultados; }
     if tiene(&["cuanto me deben", "cuanto debo cobrar", "por cobrar", "cartera de clientes"]) { return Cartera(true); }
     if tiene(&["cuanto debo", "cuanto tengo que pagar", "por pagar", "cartera de proveedores"]) { return Cartera(false); }
@@ -494,7 +520,8 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
     let empresa = sesion.empresa;
     let entero = db.sql("SIGNED", "BIGINT");
     let datos = match consulta {
-        Ayuda => json!({"respuesta":"Puedo orientarte en Aitrol y consultar ventas, compras, bancos, cartera, directorios y contabilidad según tus permisos. Prueba «Cuánto vendí este mes», «Revisa asientos descuadrados» o «Qué me falta para facturar»."}),
+        Ayuda => json!({"respuesta":"Todavía necesito un poco de contexto. Dime qué estabas haciendo y qué paso te detuvo. Por ejemplo, «No puedo emitir una retención» o «Mi asiento no cuadra».", "orientacion":true}),
+        Social(texto) => json!({"respuesta":texto}),
         Estado => json!({"respuesta":format!("Vicky está abierta en el panel nativo de Rust. {}",configuracion.estado_core)}),
         Navegar(modulo) => enlace(&format!("Puedes abrir {} desde aquí.",modulo.titulo),modulo),
         Guia(..) | Correo => unreachable!(),
@@ -574,6 +601,7 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
                     control.grupos_pendientes.join(", ")).unwrap();
             }
             let mut resultado = enlace(&texto, ASIENTOS);
+            resultado["tema"] = json!("contabilidad");
             resultado["control"] = json!({"inconsistentes":inconsistentes,"sin_asiento":sin_asiento});
             resultado
         }
@@ -591,6 +619,7 @@ fn responder(db: &mut Conexion, sesion: &Sesion, configuracion: &Configuracion, 
             } else {
                 json!({"respuesta":texto})
             };
+            resultado["tema"] = json!("emision");
             resultado["pendientes"] = json!(avisos);
             resultado
         }
@@ -658,13 +687,19 @@ mod pruebas {
 
     #[test]
     fn separa_consultas_locales_de_las_guias_en_core() {
-        assert!(matches!(reconocer("¿Cuánto debo en total?"), ConsultaVicky::Cartera(false)));
-        assert!(matches!(reconocer("¿Cuánto me deben?"), ConsultaVicky::Cartera(true)));
-        assert!(matches!(reconocer("¿Cuánto vendí este año?"), ConsultaVicky::Comercial(true, true)));
-        assert!(matches!(reconocer("Edita un paciente"), ConsultaVicky::Ayuda));
-        assert!(matches!(reconocer("¿Cómo funciona Contabilidad?"), ConsultaVicky::Guia("accounting", _)));
-        assert!(matches!(reconocer("¿Qué me falta para facturar?"), ConsultaVicky::PreparacionFiscal));
-        assert!(matches!(reconocer("Revisa operaciones sin asiento"), ConsultaVicky::AsientosDescuadrados));
+        assert!(matches!(reconocer("¿Cuánto debo en total?", None), ConsultaVicky::Cartera(false)));
+        assert!(matches!(reconocer("¿Cuánto me deben?", None), ConsultaVicky::Cartera(true)));
+        assert!(matches!(reconocer("¿Cuánto vendí este año?", None), ConsultaVicky::Comercial(true, true)));
+        assert!(matches!(reconocer("Edita un paciente", None), ConsultaVicky::Ayuda));
+        assert!(matches!(reconocer("¿Cómo funciona Contabilidad?", None), ConsultaVicky::Guia("accounting", _)));
+        assert!(matches!(reconocer("¿Qué me falta para facturar?", None), ConsultaVicky::PreparacionFiscal));
+        assert!(matches!(reconocer("Revisa operaciones sin asiento", None), ConsultaVicky::AsientosDescuadrados));
+        assert!(matches!(reconocer("No puedo registrar una retención", None), ConsultaVicky::PreparacionFiscal));
+        assert!(matches!(reconocer("Hola, Faustito", Some("emision")), ConsultaVicky::Social(_)));
+        assert!(matches!(reconocer("¿Y ahora qué hago?", Some("emision")), ConsultaVicky::PreparacionFiscal));
+        assert!(matches!(reconocer("¿Y ahora qué hago?", Some("contabilidad")), ConsultaVicky::AsientosDescuadrados));
+        assert!(matches!(reconocer("¿Y ahora qué hago?", Some("otro")), ConsultaVicky::Social(_)));
+        assert!(matches!(reconocer("¿Cuánto vendí este año?", Some("contabilidad")), ConsultaVicky::Comercial(true, true)));
         assert!(Core::nuevo("http://192.168.66.21:43110", "a".repeat(40)).is_some());
         assert!(Core::nuevo("http://100.106.113.53:43110", "a".repeat(40)).is_some());
         assert!(Core::nuevo("http://publico.example:43110", "a".repeat(40)).is_none());

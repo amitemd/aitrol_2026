@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Conversación de Faustito con Vicky
+
+| Flujo | Alcance |
+| --- | --- |
+| Preguntas y seguimiento | El modal de Faustito usa el mismo endpoint de Vicky para analizar la pregunta. Los diagnósticos nativos devuelven un tema que puede reutilizarse en una pregunta de seguimiento. |
+| Revisión de avisos | Se ejecuta al abrir una guía con un diagnóstico disponible. La petición automática contiene únicamente el tema. Las respuestas se presentan en el mismo modal. |
+| Permisos y navegación | Las consultas heredan los permisos de Vicky. Faustito ofrece enlaces disponibles en el menú activo. Cerrar el modal o cambiar de pestaña cancela las consultas y limpia la conversación. |
+
+Edge comprobó el diagnóstico automático, las repreguntas, la presentación segura de respuestas, el reintento cuando faltan permisos y la guía local cuando Vicky está indisponible. La prueba HTTP en PostgreSQL descartable comprobó la repregunta contable, la preparación de facturación, el aislamiento por empresa y el rechazo de consultas contables sin permiso.
+
 ## Categorías y plantillas contables · 30 de diciembre de 2026
 
 Edge con respuestas simuladas comprobó ambos formularios con error 422 y posterior guardado correcto. Se verificaron la conservación de dos valores de id_categorias[], la limpieza tras el éxito y la actualización de la lista de categorías. Vue y TypeScript compilaron con 799 módulos y el verificador de Inertia comprobó 22 archivos. Rust aprobó 64 pruebas de la selección y omitió 15. Se ejecutaron por separado alta_inicial_postgresql y el_enlace_agrega_empresa_con_la_cuenta_existente. Ambas pasaron en PostgreSQL temporal al aplicar las migraciones Laravel y las cinco actualizaciones nativas posteriores. Se comprobó que la ficha de plantillas omite la lista y mantiene la asignación múltiple.

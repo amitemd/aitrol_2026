@@ -316,6 +316,32 @@
     return 'No pude completar la consulta. Intenta de nuevo.';
   }
 
+  async function consultar(datos, signal) {
+    const response = await fetch(chat.dataset.endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+      },
+      body: JSON.stringify(datos),
+      signal,
+    });
+    const payload = await response.json().catch(() => null);
+    return { ok: response.ok, status: response.status, payload };
+  }
+
+  function presentarRespuesta(container, payload) {
+    appendAnswer(container, payload.respuesta);
+    if (payload.reporte) addReport(container, payload.reporte);
+  }
+
+  window.aitrolVicky = {
+    consultar, presentarRespuesta, errorMessage,
+    diagnosticos: chat.hasAttribute('data-vicky-diagnosticos'),
+  };
+
   function addGuideFeedback(message, payload) {
     const agentNames = {
       accounting: 'Contabilidad', finance: 'Finanzas', tax: 'Tributación', secretary: 'Secretaría',
@@ -452,23 +478,14 @@
     const pending = addMessage('Consultando…', 'status');
 
     try {
-      const response = await fetch(chat.dataset.endpoint, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-          ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
-        },
-        body: JSON.stringify({ pregunta: question, tema_anterior: previousTopic, guia_anterior: previousGuide }),
-        signal: controller.signal,
-      });
-      const payload = await response.json().catch(() => null);
+      const { ok, status, payload } = await consultar({
+        pregunta: question, tema_anterior: previousTopic, guia_anterior: previousGuide,
+      }, controller.signal);
       if (controller.signal.aborted) return;
 
       pending.remove();
-      if (!response.ok || !payload?.respuesta) {
-        addMessage(errorMessage(response.status, payload), 'status');
+      if (!ok || !payload?.respuesta) {
+        addMessage(errorMessage(status, payload), 'status');
         input.value ||= question;
         return;
       }

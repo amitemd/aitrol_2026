@@ -38,11 +38,12 @@
                         <p class="faustito-status" role="status"></p>
                     </form>
                 </details>
-                <form class="faustito-search" role="search">
+                <div class="faustito-conversation" role="log" aria-label="Conversación con Faustito"></div>
+                <form class="faustito-search">
                     <label for="faustito-query">¿En qué te puedo ayudar?</label>
                     <div>
-                        <input id="faustito-query" type="search" maxlength="120" placeholder="Ej. ventas o permisos" autofocus required>
-                        <button type="submit">Buscar</button>
+                        <input id="faustito-query" type="text" maxlength="1000" placeholder="Ej. No puedo emitir una factura" autocomplete="off" autofocus required>
+                        <button type="submit">Preguntar</button>
                     </div>
                 </form>
                 <div class="faustito-topics" role="group" aria-label="Temas de ayuda">
@@ -55,7 +56,7 @@
                 </div>
                 <p class="faustito-status" role="status"></p>
                 <div class="faustito-results"></div>
-                <button type="button" class="faustito-vicky" hidden>Consultar con Vicky ↗</button>
+                <button type="button" class="faustito-vicky" hidden>Abrir el chat de Vicky ↗</button>
                 <details class="faustito-report">
                     <summary>Preparar un reporte de soporte</summary>
                     <form>
@@ -76,11 +77,21 @@
     const dialog = document.querySelector('#faustito-help');
     const search = dialog.querySelector('.faustito-search');
     const input = search.querySelector('input');
+    const send = search.querySelector('button[type="submit"]');
     const results = dialog.querySelector('.faustito-results');
     const status = dialog.querySelector('.faustito-status');
+    const conversation = dialog.querySelector('.faustito-conversation');
     const askVicky = dialog.querySelector('.faustito-vicky');
     const report = dialog.querySelector('.faustito-report form');
     let gesture = () => {};
+    const questions = {
+        empresa: '¿Qué me falta para facturar?',
+        iva: '¿Está configurado el IVA de mi empresa?',
+        sucursal: '¿Qué debo revisar en la sucursal para emitir una factura?',
+        permisos: '¿Qué hago si me faltan permisos?',
+        importaciones: '¿Dónde reviso los errores de importaciones?',
+        error: '¿Dónde veo un error y cómo pido ayuda?',
+    };
     const guides = [
         ['Preparar tu empresa', 'empresa configuracion inicio configurar', 'En Panel general, abre «Revisar configuración de la empresa» si hay avisos pendientes. Comprueba la sucursal, el período y las tarifas de IVA. En Importaciones puedes revisar también las bodegas y las cuentas.'],
         ['IVA de productos', 'iva impuestos impuesto tarifas tarifa', '«Sí» necesita una única tarifa general vigente en la empresa. Si hay varias, especifica «IVA porcentaje» o «IVA código» en el archivo. Si corregiste la configuración, vuelve a validar el archivo guardado.'],
@@ -92,7 +103,7 @@
 
     const normalize = (text) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 
-    function matchHelp(value) {
+    function matchHelp(value, fallback = false) {
         const term = normalize(value);
         results.replaceChildren();
         if (!term) {
@@ -100,7 +111,7 @@
             return;
         }
 
-        const words = term.split(/\s+/u).filter((word) => word.length > 2);
+        const words = (term.match(/[\p{L}\p{N}]+/gu) || []).filter((word) => word.length > 2);
         const articles = guides.filter(([, keywords]) => words.some((word) => normalize(keywords).split(' ').includes(word)));
         articles.forEach(([title, , text]) => {
             const article = document.createElement('article');
@@ -126,8 +137,8 @@
 
         const count = articles.length + modules.length;
         gesture(count ? 'nod' : 'tilt');
-        status.textContent = count ? `${count} ${count === 1 ? 'resultado' : 'resultados'}.` :
-            'No encontré una guía o módulo. Prueba con otra palabra o prepara un reporte de soporte.';
+        status.textContent = count ? 'También tengo estas guías que te pueden servir.' :
+            fallback ? '' : 'Cuéntame en qué módulo estabas o prepara un reporte si el problema sigue.';
     }
 
     const workspace = document.querySelector('[data-workspace]');
@@ -144,6 +155,9 @@
     let currentKey;
     let focusAfterClose;
     let pending;
+    let questionRequest;
+    let diagnosticRequest;
+    let previousTopic;
 
     // Solo preferencias de esta cuenta y empresa. No se guardan avisos ni datos del archivo.
     try {
@@ -167,7 +181,7 @@
             confirmation.textContent = 'Usaré estas preferencias mientras tengas abierta esta página.';
         }
         if (!automatic.checked) bubble.hidden = true;
-        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Estoy para ayudarte.';
+        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Cuéntame qué estás intentando hacer.';
     });
 
     function screen() {
@@ -319,59 +333,149 @@
         });
     }
 
-    function vickyDiagnostic(actions, result, topic) {
-        if (!topic || !document.querySelector('[data-vicky-open]')) return;
+    function renderReply(output, payload, vicky) {
+        output.replaceChildren();
+        if (Array.isArray(payload.pendientes) && payload.pendientes.length) {
+            const list = document.createElement('ol');
+            for (const next of payload.pendientes) {
+                const item = document.createElement('li');
+                item.textContent = next;
+                list.append(item);
+            }
+            output.append('Esto es lo que encontré con Vicky. Podemos empezar por el primer punto.', list);
+        } else {
+            vicky.presentarRespuesta(output, payload);
+        }
+        if (payload.destino?.ruta && /^[a-z0-9.-]+$/.test(payload.destino.ruta)) {
+            const link = navigation(payload.destino.ruta);
+            if (link) linkAction(output, link, payload.destino.titulo);
+        }
+    }
+
+    function vickyDiagnostic(actions, result, topic, automaticReview) {
+        const vicky = window.aitrolVicky;
+        if (!topic || !vicky?.diagnosticos) return;
         const output = document.createElement('div');
         output.className = 'faustito-diagnostic';
         output.setAttribute('role', 'status');
         result.append(output);
-        button(actions, 'Revisar con Vicky', async (event) => {
-            const control = event.currentTarget;
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.textContent = 'Revisar con Vicky';
+        actions.append(control);
+        async function review() {
+            const request = new AbortController();
             const root = activeRoot;
-            const current = () => dialog.open && output.isConnected && root === activeRoot && root === screen();
+            const current = () => !request.signal.aborted && dialog.open && output.isConnected && root === screen();
             if (!current()) return;
+            diagnosticRequest?.abort();
+            diagnosticRequest = request;
             control.disabled = true;
-            output.textContent = 'Estoy revisando la configuración con Vicky…';
+            output.textContent = 'Déjame comprobarlo con Vicky…';
             try {
-                const response = await fetch('/asistente/vicky', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ diagnostico: topic }),
-                });
+                const { ok, status, payload } = await vicky.consultar({ diagnostico: topic }, request.signal);
                 if (!current()) return;
-                if (response.status === 403) {
-                    output.textContent = 'Pide a tu administrador que haga esta revisión con los permisos de la empresa.';
+                if (!ok || typeof payload?.respuesta !== 'string') {
+                    output.textContent = status === 403
+                        ? 'Tu administrador puede comprobar este punto. Mientras tanto, te dejo la orientación de esta pantalla.'
+                        : vicky.errorMessage(status, payload);
+                    control.textContent = 'Volver a intentar';
                     return;
                 }
-                if (!response.ok) throw new Error();
-                const data = await response.json();
-                if (!current()) return;
-                if (typeof data.respuesta !== 'string') throw new Error();
-                if (Array.isArray(data.pendientes) && data.pendientes.length) {
-                    const list = document.createElement('ul');
-                    for (const next of data.pendientes) {
-                        const item = document.createElement('li');
-                        item.textContent = next;
-                        list.append(item);
-                    }
-                    output.replaceChildren('Estos son los pasos que podemos revisar juntos.', list);
-                } else {
-                    output.textContent = data.respuesta;
+                renderReply(output, payload, vicky);
+                if (!questionRequest && !conversation.childElementCount) {
+                    previousTopic = payload.tema;
                 }
-                if (data.destino?.ruta && /^[a-z0-9.-]+$/.test(data.destino.ruta)) {
-                    const link = navigation(data.destino.ruta);
-                    if (link) linkAction(output, link, 'Abrir ' + data.destino.titulo);
-                }
+                control.textContent = 'Volver a comprobar';
             } catch {
-                if (current()) output.textContent = 'Por ahora no pude hacer la revisión. Puedes seguir los pasos de arriba o volver a intentarlo.';
+                if (current()) {
+                    output.textContent = 'Vicky no respondió. Te dejo los pasos de esta pantalla y podemos intentarlo otra vez.';
+                    control.textContent = 'Volver a intentar';
+                }
             } finally {
-                control.disabled = false;
+                if (diagnosticRequest === request) {
+                    diagnosticRequest = null;
+                    control.disabled = false;
+                }
             }
-        });
+        }
+        control.addEventListener('click', review);
+        if (automaticReview) review();
+    }
+
+    function resetConversation() {
+        questionRequest?.abort();
+        diagnosticRequest?.abort();
+        questionRequest = null;
+        diagnosticRequest = null;
+        previousTopic = null;
+        conversation.replaceChildren();
+        results.replaceChildren();
+        status.textContent = '';
+        input.value = '';
+        send.disabled = false;
+    }
+
+    function turn(type, text) {
+        const message = document.createElement('div');
+        message.className = 'faustito-turn faustito-turn--' + type;
+        message.textContent = text;
+        conversation.append(message);
+        while (conversation.childElementCount > 12) conversation.firstElementChild.remove();
+        conversation.scrollTop = conversation.scrollHeight;
+        return message;
+    }
+
+    async function ask(raw) {
+        const question = raw.trim();
+        if (!question || questionRequest) return;
+        const vicky = window.aitrolVicky;
+        if (!vicky) {
+            matchHelp(question);
+            return;
+        }
+        const request = new AbortController();
+        const root = activeRoot;
+        const current = () => !request.signal.aborted && dialog.open && root === screen();
+        questionRequest = request;
+        send.disabled = true;
+        input.value = '';
+        results.replaceChildren();
+        status.textContent = '';
+        turn('user', question);
+        const reply = turn('assistant', 'Un momento, lo reviso con Vicky…');
+        try {
+            const { ok, status, payload } = await vicky.consultar({
+                asistente: 'faustito', pregunta: question, tema_anterior: previousTopic ?? null,
+            }, request.signal);
+            if (!current()) return;
+            if (!ok || typeof payload?.respuesta !== 'string') {
+                reply.textContent = vicky.errorMessage(status, payload);
+                input.value ||= question;
+                if (status >= 500) matchHelp(question, true);
+                return;
+            }
+            renderReply(reply, payload, vicky);
+            previousTopic = payload.tema ?? null;
+            if (payload.orientacion) matchHelp(question, true);
+            gesture('nod');
+        } catch {
+            if (current()) {
+                reply.textContent = 'No logré conectar con Vicky. Dejé tu pregunta lista para volver a enviarla.';
+                input.value ||= question;
+                matchHelp(question, true);
+            }
+        } finally {
+            if (questionRequest === request) {
+                questionRequest = null;
+                send.disabled = false;
+                conversation.scrollTop = conversation.scrollHeight;
+            }
+        }
     }
 
     function showGuide(guide) {
+        diagnosticRequest?.abort();
         context.replaceChildren();
         context.hidden = !guide;
         if (!guide) return;
@@ -408,8 +512,8 @@
             });
         }
         const result = document.createElement('div');
-        vickyDiagnostic(actions, result, guide.diagnostic);
         context.append(actions, result);
+        vickyDiagnostic(actions, result, guide.diagnostic, !guide.quiet);
         if (guide.additional?.length) {
             const other = document.createElement('h4');
             other.className = 'faustito-additional';
@@ -423,11 +527,12 @@
         bubble.hidden = true;
         activeRoot = screen();
         const guide = guideFor(activeRoot);
-        showGuide(guide);
-        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Estoy para ayudarte.';
+        dialog.querySelector('.faustito-welcome').textContent = greeting() + ' Cuéntame qué estás intentando hacer.';
         askVicky.hidden = !document.querySelector('[data-vicky-open]');
+        send.textContent = window.aitrolVicky ? 'Preguntar' : 'Buscar guías';
         input.autofocus = !guide;
         dialog.showModal();
+        showGuide(guide);
         dialog.scrollTop = 0;
         gesture('nod');
     }
@@ -439,6 +544,7 @@
         launcher.focus({ preventScroll: true });
     });
     dialog.addEventListener('close', () => {
+        resetConversation();
         const target = focusAfterClose;
         focusAfterClose = null;
         if (!target?.isConnected || activeRoot !== screen()) return;
@@ -456,6 +562,7 @@
         if (observedRoot !== root) {
             changes.disconnect();
             observedRoot = root;
+            if (activeRoot !== root) resetConversation();
             activeRoot = root;
             currentKey = null;
             bubble.hidden = true;
@@ -476,7 +583,7 @@
         if (seen.get(root).has(guide.key)) return;
         if (document.querySelector('dialog[open]') || root.ownerDocument.querySelector('dialog[open]')) return;
         seen.get(root).add(guide.key);
-        bubble.querySelector('strong').textContent = greeting() + ' Estoy para ayudarte.';
+        bubble.querySelector('strong').textContent = greeting() + ' Si quieres, lo vemos juntos.';
         bubble.querySelector('p').textContent = guide.title;
         bubble.hidden = false;
         gesture('wave');
@@ -498,12 +605,12 @@
     }
     search.addEventListener('submit', (event) => {
         event.preventDefault();
-        matchHelp(input.value);
+        ask(input.value);
     });
     dialog.querySelectorAll('[data-faustito-topic]').forEach((button) => {
         button.addEventListener('click', () => {
-            input.value = button.dataset.faustitoTopic;
-            matchHelp(input.value);
+            const topic = button.dataset.faustitoTopic;
+            ask(window.aitrolVicky ? questions[topic] : topic);
         });
     });
     askVicky.addEventListener('click', () => {

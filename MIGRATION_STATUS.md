@@ -1,5 +1,9 @@
 # Estado de la migración
 
+## Conversación de Faustito con Vicky
+
+Faustito consulta Vicky desde el modal existente. Acepta preguntas en palabras propias, comprueba los avisos reconocidos al abrir la ayuda y mantiene el tema anterior para preguntas breves de seguimiento. La conversación se limpia al cerrar el modal o cambiar de pestaña del ERP. Las comprobaciones automáticas envían el tema del aviso. Las preguntas escritas usan la sesión y los permisos de la empresa activa.
+
 ## Categorías y plantillas contables · 30 de diciembre de 2026
 
 Categorías y Plantillas contables permanecen en el paso actual al guardar. Con INERTIA_ENABLED e INERTIA_ADMINISTRACION activos, Vue conserva los campos ante errores y limpia el formulario tras la confirmación. La alternativa HTML vuelve al mismo formulario. Plantillas deja de consultar los primeros 50 registros para la lista informativa. Las tarjetas de planes muestran los descendientes del catálogo activo sin modificar los permisos guardados.

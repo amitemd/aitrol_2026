@@ -158,6 +158,23 @@ body:has(.faustito-dialog[open]) { overflow: hidden; }
 .faustito-content button[type="submit"]:hover { background: #226294; }
 .faustito-topics { display: flex; flex-wrap: wrap; gap: .35rem; }
 .faustito-status { margin: 0; color: #405a73; font-size: .82rem; }
+.faustito-conversation { display: grid; gap: .5rem; max-height: 20rem; overflow: auto; }
+.faustito-conversation:empty { display: none; }
+.faustito-turn {
+    max-width: 92%;
+    min-width: 0;
+    padding: .65rem .8rem;
+    border: 1px solid #d2e1f0;
+    border-radius: .85rem;
+    color: #173452;
+    background: #fff;
+    font-size: .88rem;
+    overflow-wrap: anywhere;
+}
+.faustito-turn--user { justify-self: end; background: #e5f0fc; }
+.faustito-turn--assistant { justify-self: start; }
+.faustito-turn button { display: block; margin-top: .45rem; }
+.faustito-turn ol { margin: .4rem 0 0; padding-inline-start: 1.2rem; }
 .faustito-status:empty, .faustito-results:empty { display: none; }
 .faustito-results { display: grid; gap: .4rem; }
 .faustito-results > * {
@@ -246,7 +263,7 @@ body:has(.vicky-launcher) .faustito-suggestion {
 .faustito-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .8rem; }
 .faustito-actions:empty { display: none; }
 .faustito-diagnostic:not(:empty) { margin-top: .8rem; overflow-wrap: anywhere; }
-.faustito-diagnostic ul { margin: .4rem 0; padding-inline-start: 1.2rem; }
+.faustito-diagnostic ol { margin: .4rem 0; padding-inline-start: 1.2rem; }
 .faustito-diagnostic button { display: block; margin-top: .45rem; }
 .faustito-settings { font-size: .84rem; color: #244c6c; }
 .faustito-settings summary { cursor: pointer; font-weight: 650; }
