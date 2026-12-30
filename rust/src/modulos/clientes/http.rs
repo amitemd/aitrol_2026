@@ -376,6 +376,8 @@ async fn procesar(
     };
     let base = estado.base.clone();
     let seleccion = estado.contexto(&headers);
+    let piloto = estado.piloto.clone();
+    let nativo = estado.empresa_formularios.is_none();
     let resultado = tokio::task::spawn_blocking(move || -> Result<_, StatusCode> {
         let mut conexion = Conexion::abrir(base).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         let cuenta = Cuenta::cargar(&mut conexion, id, ruta)?;
@@ -406,7 +408,12 @@ async fn procesar(
             ErrorConsulta::SinPermiso => StatusCode::FORBIDDEN,
             ErrorConsulta::Almacenamiento => StatusCode::SERVICE_UNAVAILABLE,
         };
-        let (titulo, contenido) = match consulta {
+        let componente = match &consulta {
+            Consulta::Listado(_) => Some("Directorio"),
+            Consulta::Editar(_) => Some("Ficha"),
+            _ => None,
+        };
+        let (titulo, mut contenido) = match consulta {
             Consulta::Listado(filtros) => (
                 "Clientes",
                 presentacion::listado(
@@ -481,6 +488,11 @@ async fn procesar(
                     <div class="app-content"><div class="container-fluid"><div class="card"><div class="card-body"><p class="mb-0 text-body-secondary">Esta sección aún no está conectada a una fuente de datos.</p></div></div></div></div>"#.into())
             }
         };
+        if nativo && piloto.permite_directorios(id, empresa) {
+            if let Some(nombre) = componente {
+                crate::modulos::configuracion::vista::montar_administracion(&mut contenido, nombre, "/clientes");
+            }
+        }
         Ok((cabecera, titulo, contenido))
     })
     .await;

@@ -135,6 +135,10 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 
 </laravel-boost-guidelines>
 
+## Interfaces de Aitrol
+
+- Usa Inertia con Vue y TypeScript en las interfaces nuevas y en las mejoras de pantallas existentes. Sigue el patrón de resources/js/inertia, conserva permisos y comportamiento y mantén la activación gradual por módulo, usuario y empresa.
+
 ## Migración nativa de Aitrol
 
 - Trata Laravel 13 como referencia de comportamiento, interfaz y resultados. Conserva su código cuando migres un flujo a `rust/`.

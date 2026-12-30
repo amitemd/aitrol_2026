@@ -136,8 +136,8 @@ pub fn historial(clase: Clase, tareas: &[Tarea]) -> String {
             "fallida" => "Interrumpida",
             _ => "Sin estado",
         };
-        write!(html, r#"<tr><th scope="row">{}<small class="d-block fw-normal text-body-secondary">{}</small>"#,
-            escapar(&t.archivo), escapar(t.creada.as_deref().unwrap_or(""))).unwrap();
+        write!(html, r#"<tr data-importacion-fase="{}"><th scope="row">{}<small class="d-block fw-normal text-body-secondary">{}</small>"#,
+            escapar(&t.estado), escapar(&t.archivo), escapar(t.creada.as_deref().unwrap_or(""))).unwrap();
         if clase == Clase::Productos {
             write!(html, r#"<small class="d-block fw-normal text-body-secondary text-break">Referencia {}</small>"#, escapar(&t.id)).unwrap();
         }

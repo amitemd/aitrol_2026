@@ -185,6 +185,8 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
     };
     let base = estado.base.clone();
     let seleccion = estado.contexto(&headers);
+    let piloto = estado.piloto.clone();
+    let nativo = estado.empresa_formularios.is_none();
     let resultado = tokio::task::spawn_blocking(move || {
         let db_error = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut db = Conexion::abrir(base).map_err(db_error)?;
@@ -208,7 +210,12 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
             return Err(StatusCode::FORBIDDEN);
         }
 
-        let (titulo, html) = match peticion {
+        let componente = match &peticion {
+            Peticion::Listado(_) => Some("Directorio"),
+            Peticion::Editar(_) => Some("Ficha"),
+            _ => None,
+        };
+        let (titulo, mut html) = match peticion {
             Peticion::Listado(filtros) => {
                 let consulta = Consulta {
                     directorio: Directorio::Proveedores,
@@ -270,6 +277,11 @@ async fn responder(estado: Estado, headers: HeaderMap, peticion: Peticion) -> Re
         let cabecera = cuenta
             .cabecera(&mut db, seleccion, anio)
             .map_err(db_error)?;
+        if nativo && piloto.permite_directorios(id, contexto.id_empresa()) {
+            if let Some(nombre) = componente {
+                crate::modulos::configuracion::vista::montar_administracion(&mut html, nombre, VISTA.ruta);
+            }
+        }
         Ok((cabecera, titulo, html))
     })
     .await;

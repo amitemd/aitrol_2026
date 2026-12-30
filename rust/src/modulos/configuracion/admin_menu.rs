@@ -87,6 +87,8 @@ async fn indice(
     headers: HeaderMap,
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
+    let visita = headers.get("x-inertia").is_some_and(|valor| valor == "true");
+    let antigua = headers.get("x-inertia-version").is_some_and(|v| v != super::vista::VERSION);
     administracion::ejecutar(estado, headers, Acceso::Global, false, move |db, sesion| {
         let datos = opciones(db)?;
         let elemento = filtros.get("editar").map(|id| {
@@ -103,8 +105,16 @@ async fn indice(
                 json!({"nombre":fila.nombre,"padre_id":fila.padre,"ruta":fila.ruta,"icono":fila.icono,"orden":fila.orden,"activo":fila.activo,"solo_administrador":fila.admin})
             }))
         } else { None };
-        sesion.pagina(db, "Administrar menú", CLAVE,
-            &vista(&datos, busqueda, elemento.map(|fila| fila.id), formulario.as_ref(), aviso, None))
+        if visita && formulario.is_none() {
+            return Ok(respuesta_menu(&datos, busqueda, sesion.inertia_administracion && !antigua));
+        }
+        let mut html = vista(&datos, busqueda, elemento.map(|fila| fila.id), formulario.as_ref(), aviso, None);
+        if sesion.inertia_administracion {
+            super::vista::montar_pagina(&mut html, "Menu", json!({"ruta":RUTA, "q":busqueda}));
+        }
+        let mut respuesta = sesion.pagina(db, "Administrar menú", CLAVE, &html)?;
+        cabeceras_menu(&mut respuesta);
+        Ok(respuesta)
     }).await
 }
 
@@ -409,7 +419,7 @@ fn vista(
     let mut html = format!(
         r#"<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <h1 class="h4 mb-0">Administrar menú</h1><a class="btn btn-primary" href="{RUTA}?crear=1">Nueva opción</a></div>
-        <form class="mb-3 d-flex gap-2" method="get" action="{RUTA}"><input class="form-control" name="q"
+        <form data-menu-buscar class="mb-3 d-flex gap-2" method="get" action="{RUTA}"><input class="form-control" name="q"
         aria-label="Nombre de la opción" placeholder="Nombre de la opción" maxlength="160" value="{}">
         <button class="btn btn-outline-primary" type="submit">Buscar</button></form>"#,
         e(q)
@@ -433,8 +443,36 @@ fn vista(
     if let Some(datos) = datos {
         formulario(&mut html, filas, id, datos);
     }
-    html.push_str(r#"<section class="card"><div class="table-responsive"><table class="table align-middle mb-0">
+    html.push_str(&tabla(filas, q));
+    html
+}
+
+fn cabeceras_menu(respuesta: &mut Response) {
+    respuesta.headers_mut().append("vary", axum::http::HeaderValue::from_static("X-Inertia"));
+    respuesta.headers_mut().insert("cache-control", axum::http::HeaderValue::from_static("private, no-store"));
+}
+
+fn respuesta_menu(filas: &[Opcion], q: &str, activo: bool) -> Response {
+    let url = if q.is_empty() { RUTA.to_owned() } else {
+        format!("{RUTA}?q={}", crate::modulos::comercial::codificar_busqueda(q))
+    };
+    let mut respuesta = if activo {
+        ([("x-inertia", "true")], axum::Json(json!({
+            "component": "Administracion/Menu", "version": super::vista::VERSION, "url": url,
+            "props": {"ruta": RUTA, "q": q, "tabla": tabla(filas, q), "errors": {}}
+        }))).into_response()
+    } else {
+        (StatusCode::CONFLICT, [("x-inertia-location", url)]).into_response()
+    };
+    cabeceras_menu(&mut respuesta);
+    respuesta
+}
+
+fn tabla(filas: &[Opcion], q: &str) -> String {
+    let mut html = String::new();
+    html.push_str(r#"<section data-menu-resultados class="card"><div class="table-responsive"><table class="table align-middle mb-0">
         <thead><tr><th>Opción</th><th>Grupo</th><th>Destino</th><th>Orden</th><th>Visibilidad</th><th>Acciones</th></tr></thead><tbody>"#);
+    let inicio = html.len();
     let normal = q.to_lowercase();
     for fila in filas
         .iter()
@@ -465,6 +503,9 @@ fn vista(
         }
         html.push_str("</td></tr>");
     }
+    if html.len() == inicio {
+        html.push_str(r#"<tr><td colspan="6" class="text-center text-body-secondary p-4">No hay opciones que coincidan.</td></tr>"#);
+    }
     html.push_str("</tbody></table></div></section>");
     html
 }
@@ -485,7 +526,7 @@ fn formulario(html: &mut String, filas: &[Opcion], id: Option<u64>, datos: &Valu
     };
     let accion = id.map_or_else(|| RUTA.into(), |id| format!("{RUTA}/{id}"));
     write!(html, r#"<section class="card mb-3"><div class="card-body"><h2 class="h5">{titulo}</h2>
-        <form method="post" action="{accion}" class="row g-3">
+        <form data-menu-editar method="post" action="{accion}" class="row g-3">
         <label class="col-md-6">Nombre<input name="nombre" required maxlength="80" class="form-control" value="{}"></label>
         <label class="col-md-3">Icono<input name="icono" required maxlength="50" class="form-control" value="{}"></label>
         <label class="col-md-3">Orden<input name="orden" required type="number" min="0" max="65535" class="form-control" value="{}"></label>"#,
@@ -551,4 +592,43 @@ fn formulario(html: &mut String, filas: &[Opcion], id: Option<u64>, datos: &Valu
             <input type="hidden" name="_method" value="DELETE"><button class="btn btn-outline-danger" type="submit">Confirmar eliminación</button></form></details>"#).unwrap();
     }
     html.push_str("</div></section>");
+}
+
+#[cfg(test)]
+mod pruebas_inertia {
+    use super::*;
+
+    #[tokio::test]
+    async fn filtra_y_escapa_el_menu_sin_habilitar_edicion_de_opciones_protegidas() {
+        let opcion = Opcion {
+            id: 9,
+            padre: None,
+            nombre: "Ventas <Caja>".into(),
+            ruta: None,
+            icono: None,
+            orden: 2,
+            activo: true,
+            admin: false,
+            protegido: true,
+        };
+        let filas = [opcion];
+        let respuesta = respuesta_menu(&filas, "caja", true);
+        assert_eq!(respuesta.headers()["x-inertia"], "true");
+        assert_eq!(respuesta.headers()["cache-control"], "private, no-store");
+        let cuerpo = axum::body::to_bytes(respuesta.into_body(), 8192).await.unwrap();
+        let pagina: Value = serde_json::from_slice(&cuerpo).unwrap();
+        assert_eq!(pagina["component"], "Administracion/Menu");
+        let url = pagina["url"].as_str().unwrap();
+        let uri: axum::http::Uri = url.parse().unwrap();
+        assert_eq!(uri.path(), RUTA);
+        let parametros = axum::extract::Query::<std::collections::HashMap<String, String>>::try_from_uri(&uri).unwrap();
+        assert_eq!(parametros.get("q").map(String::as_str), Some("caja"));
+        let html = pagina["props"]["tabla"].as_str().unwrap();
+        assert!(html.contains("Ventas &lt;Caja&gt;"));
+        assert!(!html.contains("editar=9"));
+        assert!(!tabla(&filas, "otras").contains("Ventas"));
+        let recarga = respuesta_menu(&filas, "caja", false);
+        assert_eq!(recarga.status(), StatusCode::CONFLICT);
+        assert_eq!(recarga.headers()["x-inertia-location"], url);
+    }
 }

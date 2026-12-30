@@ -12,13 +12,20 @@ pub(super) fn montar_directorio(html: &mut String, ruta: &str) {
     montar_administracion(html, "Directorio", ruta);
 }
 
-pub(super) fn montar_administracion(html: &mut String, componente: &str, ruta: &str) {
+pub(in crate::modulos) fn montar_administracion(html: &mut String, componente: &str, ruta: &str) {
+    montar_pagina(html, componente, serde_json::json!({"ruta": ruta}));
+}
+
+pub(super) const VERSION: &str = "administracion-3";
+
+pub(super) fn montar_pagina(html: &mut String, componente: &str, mut props: serde_json::Value) {
+    props["errors"] = serde_json::json!({});
     let pagina = serde_json::json!({
         "component": format!("Administracion/{componente}"),
-        "version": "administracion-2",
-        "props": { "ruta": ruta, "errors": {} }
+        "version": VERSION,
+        "props": props
     });
-    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=6"></script>"#, escapar(&pagina.to_string())).unwrap();
+    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=7"></script>"#, escapar(&pagina.to_string())).unwrap();
 }
 
 pub(super) fn listar_sucursales(registros: &[Sucursal], filtro: Option<&str>) -> String {
@@ -173,7 +180,7 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
             if error.is_some() { "open" } else { "" }, texto(idioma, "Configuración detallada e importaciones")).unwrap();
     }
 
-    html.push_str(r#"<h2 class="h5 mb-3">Catálogos y activos</h2>"#);
+    html.push_str(r#"<h2 data-importaciones-titulo class="h5 mb-3">Catálogos y activos</h2>"#);
     html.push_str(r#"<div class="row row-cols-1 row-cols-md-2 g-3 mb-4">"#);
     let productos = match estado.productos {
         0 => "Sin registros activos".into(),
@@ -213,7 +220,7 @@ pub fn inicio(estado: Option<&EstadoInicial>, arranque: bool, error: Option<&str
         );
     }
     super::importaciones::masivos::tarjetas(&mut html, false);
-    html.push_str(r#"</div><h2 class="h5 mb-3">Saldos de apertura</h2><div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4">"#);
+    html.push_str(r#"</div><h2 data-importaciones-titulo class="h5 mb-3">Saldos de apertura</h2><div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4">"#);
     super::importaciones::masivos::tarjetas(&mut html, true);
     let guia = if arranque { "inicial" } else { "revision" };
     write!(html, r#"</div><section class="card" data-faustito-config="{guia}"><div class="card-header"><h2 class="h5 mb-0">Datos para empezar a operar</h2></div>

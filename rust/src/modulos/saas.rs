@@ -625,8 +625,8 @@ async fn cambiar_plan(State(estado): State<Estado>, h: HeaderMap, Path(id): Path
         if datos::cambiar_plan(db, c, &anterior.pago, elegido, true)? {
             return Ok(cambiado());
         }
-        let (titulo, mensaje) = if anterior.pago.estado == "vencido_revision" {
-            (vista::PAGO_VENCIDO, vista::PAGO_VENCIDO_POR_REVISAR)
+        let (titulo, mensaje) = if anterior.pago.vencido_por_revisar() {
+            (vista::PAGO_VENCIDO, vista::mensaje_vencido(&anterior.pago))
         } else {
             (vista::PLAN_PAGO_ABIERTO, vista::PLAN_PAGO_PENDIENTE)
         };
@@ -665,7 +665,8 @@ impl ResultadoPago {
             "cerrado_revision" => "La revisión confirmó el cierre sin cobro. Puedes generar otro enlace o elegir transferencia.",
             "vencido" => vista::PAGO_VENCIDO_SIN_COBRO,
             "cobro_en_revision" => "PayPhone informó un cobro después del cierre. Contacta al administrador para conciliarlo.",
-            "vencido_revision" => vista::PAGO_VENCIDO_POR_REVISAR,
+            "vencido_revision" | "vencido_transferible" => vista::mensaje_vencido(&self.pago),
+            "vencido_transferencia" => "El enlace venció y elegiste pagar por transferencia o depósito.",
             "review" => "El pago requiere revisión. Comprueba esta orden antes de volver a pagar.",
             "pending" if self.enlace.is_none() =>
                 "El enlace de pago ya no está disponible. Si PayPhone mantiene la orden pendiente, pide al administrador que la revise.",
@@ -674,20 +675,21 @@ impl ResultadoPago {
             "created" if self.enlace.is_some() => "La orden está lista para pagar en PayPhone.",
             _ => "La orden todavía no tiene un enlace de pago disponible.",
         };
-        let puede_preparar = self.enlace.is_some() || !matches!(estado, "pending" | "review" | "vencido_revision");
+        let en_revision = self.pago.vencido_por_revisar() || matches!(estado, "pending" | "review");
+        let puede_preparar = self.enlace.is_some() || !en_revision;
         if json {
             return Json(serde_json::json!({
                 "estado": estado,
                 "mensaje": mensaje,
                 "confirmado": self.pago.modo == "live" && matches!(estado, "pagado" | "aplicado"),
                 "seguimiento": self.pago.admite_seguimiento(),
-                "vencido_por_revisar": estado == "vencido_revision",
+                "vencido_por_revisar": self.pago.vencido_por_revisar(),
                 "enlace": iniciar.then_some(self.enlace).flatten(),
                 "siguiente": siguiente.map(|(url, etiqueta)| serde_json::json!({ "url": url, "etiqueta": etiqueta })),
                 "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar, reintentar),
             })).into_response();
         }
-        if self.enlace.is_none() && (reintentar || matches!(estado, "pending" | "review" | "vencido_revision")) {
+        if self.enlace.is_none() && (reintentar || en_revision || estado == "vencido_transferencia") {
             return vista::aviso_revision_pago(idioma, &self.pago, mensaje, reintentar).into_response();
         }
         if let Some((ruta, _)) = siguiente {
@@ -716,7 +718,8 @@ fn procesar_pago(
     }
     let mut enlace = None;
     if !matches!(pago.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cobro_en_revision")
-        && let Some(remoto) = estado.registro.consultar(&pago, iniciar && !matches!(pago.estado.as_str(), "cerrado_revision" | "vencido" | "vencido_revision"))?
+        && let Some(remoto) = estado.registro.consultar(&pago, iniciar && !pago.vencido_por_revisar()
+            && !matches!(pago.estado.as_str(), "cerrado_revision" | "vencido" | "vencido_transferencia"))?
     {
         datos::aplicar(db, c, &pago, &remoto)?;
         pago = datos::pago(db, c, id)?;
@@ -1569,12 +1572,12 @@ mod pruebas {
         *estado_pago.lock().unwrap() = "pending";
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
         let vencido = leer_pago(consultar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
-        assert_eq!(vencido["estado"], "vencido_revision");
+        assert_eq!(vencido["estado"], "vencido_transferible");
         assert_eq!(vencido["vencido_por_revisar"], true);
         assert_eq!(vencido["seguimiento"], true);
         assert_eq!(vencido["confirmado"], false);
         assert!(vencido["enlace"].is_null() && vencido["siguiente"].is_null());
-        assert_eq!(vencido["mensaje"], vista::PAGO_VENCIDO_POR_REVISAR);
+        assert!(vencido["mensaje"].as_str().unwrap().contains("transferencia o depósito"));
         let contenido = vencido["contenido"].as_str().unwrap();
         assert!(!contenido.contains("data-payphone-accion=\"iniciar\""));
         assert!(contenido.contains("data-payphone-accion=\"consultar\""));
@@ -1584,12 +1587,12 @@ mod pruebas {
         let panel = nativo::pagina(State(estado.clone()), h.clone()).await;
         let panel = to_bytes(panel.into_body(), 100_000).await.unwrap();
         let panel = String::from_utf8_lossy(&panel);
-        assert!(panel.contains(vista::PAGO_VENCIDO_POR_REVISAR));
+        assert!(panel.contains("Puedes continuar por transferencia o depósito"));
         assert!(!panel.contains(&format!("action=\"/registro/pagos/{id}/reintentar\"")));
 
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (id,)).unwrap();
         let pendiente = leer_pago(reintentar_pago(State(estado.clone()), h_pago.clone(), Path(id)).await).await;
-        assert_eq!(pendiente["estado"], "vencido_revision");
+        assert_eq!(pendiente["estado"], "vencido_transferible");
         assert!(pendiente["enlace"].is_null());
         assert_eq!(datos::historial(&mut db, &cuenta).unwrap().len(), 2);
 

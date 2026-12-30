@@ -484,7 +484,7 @@ pub(super) fn empresas(db: &mut Conexion, c: &Cuenta) -> Result<Vec<Empresa>, Er
         bool,
         Option<u64>,
     );
-    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia'),
+    let filas:Vec<F>=db.exec(format!("SELECT s.id,s.id_empresa,s.id_usuario_empresa,COALESCE(s.ruc,''),COALESCE(s.razon_social,'Empresa por registrar'),CAST(s.vence_el AS {texto}),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado NOT IN ('aplicado','pagado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido','vencido_transferencia')),(SELECT MAX(id) FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='pagado'),EXISTS(SELECT 1 FROM saas_pagos p WHERE p.id_saas_empresa=s.id AND p.estado='transferencia'),
         (SELECT CASE WHEN p.estado IN ('cerrado_revision','vencido') AND p.id_pago IS NOT NULL THEN p.id END FROM saas_pagos p WHERE p.id_saas_empresa=s.id ORDER BY p.id DESC LIMIT 1)
         FROM saas_empresas s WHERE s.id_cuenta=? ORDER BY s.id"),(c.id,))?;
     let mut resultado: Vec<Empresa> = filas
@@ -552,9 +552,13 @@ pub(super) struct Pago {
 }
 
 impl Pago {
+    pub(super) fn vencido_por_revisar(&self) -> bool {
+        matches!(self.estado.as_str(), "vencido_revision" | "vencido_transferible")
+    }
+
     pub(super) fn admite_seguimiento(&self) -> bool {
         self.modo == "live" && self.id_pago.is_some()
-            && matches!(self.estado.as_str(), "created" | "preparing" | "pending" | "review" | "vencido_revision")
+            && (self.vencido_por_revisar() || matches!(self.estado.as_str(), "created" | "preparing" | "pending" | "review"))
     }
 }
 
@@ -658,11 +662,18 @@ pub(super) fn nuevo_pago(
         (solicitud, c.id),
     )?
     .ok_or(Error::Prohibido)?;
-    if let Some((id, existente))=db.exec_first::<(u64,String),_>("SELECT id,modo FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN ('aplicado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido') ORDER BY id DESC LIMIT 1",(solicitud,))?{
-        if (existente=="transfer") != (modo=="transfer") {
+    if let Some((id, existente, estado, transaccion)) = db.exec_first::<(u64, String, String, Option<u64>), _>(
+        "SELECT id,modo,estado,transaccion FROM saas_pagos WHERE id_saas_empresa=? AND estado NOT IN
+         ('aplicado','rejected','canceled','prueba','cerrado_revision','cobro_en_revision','vencido','vencido_transferencia')
+         ORDER BY id DESC LIMIT 1 FOR UPDATE", (solicitud,))?
+    {
+        if (existente == "transfer") == (modo == "transfer") {
+            return Ok(id);
+        }
+        if modo != "transfer" || estado != "vencido_transferible" || transaccion.is_some() {
             return Err(Error::Campo("Ya tienes un pago en curso. Consulta ese intento antes de usar otro medio de pago."));
         }
-        return Ok(id);
+        db.exec_drop("UPDATE saas_pagos SET estado='vencido_transferencia',updated_at=CURRENT_TIMESTAMP WHERE id=?", (id,))?;
     }
     let fila=db.exec_first::<FilaPlan,_>(format!("{SQL_PLANES} WHERE codigo=? AND activo"),(codigo,))?.ok_or(Error::Campo("Selecciona un plan disponible."))?;
     let (_, meses, monto, gravado, impuesto, _, condiciones) = fila;
@@ -875,7 +886,7 @@ pub(super) fn aplicar(
         if matches!(estado.as_str(),"aplicado"|"pagado"){return Ok(true);}
         if matches!(estado.as_str(),"prueba"|"rejected"|"canceled"|"cobro_en_revision"){return Ok(false);}
         if id_pago.as_ref().is_some_and(|id|id!=&confirmacion.id){return Err(Error::Servicio);}
-        if matches!(estado.as_str(), "cerrado_revision" | "vencido") {
+        if matches!(estado.as_str(), "cerrado_revision" | "vencido" | "vencido_transferencia") {
             if confirmacion.estado != "paid" { return Ok(false); }
             let reemplazado = db.exec_first::<bool,_>("SELECT EXISTS(SELECT 1 FROM saas_pagos WHERE id_saas_empresa=? AND id>?)",(p.solicitud,p.id))?.unwrap_or(false);
             if reemplazado {
@@ -883,13 +894,24 @@ pub(super) fn aplicar(
                 return Ok(false);
             }
         }
-        if plazo_agotado {
-            let cerrado = confirmacion.sin_transaccion && transaccion.is_none() && confirmacion.transaccion.is_none();
+        if matches!(confirmacion.estado.as_str(), "pending" | "review")
+            && (plazo_agotado || matches!(estado.as_str(), "vencido_revision" | "vencido_transferible"))
+        {
+            let identificada = transaccion.is_some() || confirmacion.transaccion.is_some();
+            let estado = if confirmacion.sin_transaccion && !identificada {
+                "vencido"
+            } else if !confirmacion.conciliacion_en_curso && !identificada
+                && (estado != "vencido_revision" || confirmacion.consulta_inconclusa)
+            {
+                "vencido_transferible"
+            } else {
+                "vencido_revision"
+            };
             db.exec_drop("UPDATE saas_pagos SET id_pago=?,estado=?,transaccion=COALESCE(?,transaccion),updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (&confirmacion.id, if cerrado { "vencido" } else { "vencido_revision" }, confirmacion.transaccion,p.id))?;
+                (&confirmacion.id, estado, confirmacion.transaccion, p.id))?;
             return Ok(false);
         }
-        if estado == "vencido_revision" && !matches!(confirmacion.estado.as_str(), "paid" | "canceled" | "rejected") {
+        if matches!(estado.as_str(), "vencido_revision" | "vencido_transferible") && !matches!(confirmacion.estado.as_str(), "paid" | "canceled" | "rejected") {
             return Ok(false);
         }
         if confirmacion.estado!="paid"||p.modo!="live"{

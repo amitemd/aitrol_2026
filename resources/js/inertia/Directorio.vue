@@ -39,6 +39,8 @@ async function buscar(evento?: Event) {
     detener();
     const turno = secuencia;
     const url = new URL(props.ruta, location.origin);
+    const limite = formulario?.querySelector<HTMLInputElement>('input[name="per_page"]')?.value;
+    if (limite) url.searchParams.set('per_page', limite);
     texto.value = campo.value;
     if (texto.value.trim()) url.searchParams.set('q', texto.value.trim());
     cargando.value = true;

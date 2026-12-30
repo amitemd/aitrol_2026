@@ -164,6 +164,9 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
         let Some(ambito) = permiso(&cuenta, clase) else {
             return Ok(StatusCode::FORBIDDEN.into_response());
         };
+        let montar = matches!(&seccion, Pantalla::Inicio)
+            && estado.empresa_formularios.is_none()
+            && cuenta.empresa.is_some_and(|empresa| estado.piloto.permite_administracion(id, empresa.id));
         let retorno_revision = match &seccion {
             Pantalla::Revision(id, ..) if uuid_valido(id) => Some(format!("{PRODUCTOS}/{id}/revisar")),
             _ => None,
@@ -228,6 +231,9 @@ async fn pagina(estado: Estado, headers: HeaderMap, clase: Clase, seccion: Panta
             (cuenta.usuario.id_empresa == Some(empresa)).then_some((sucursal, periodo))
         });
         let cabecera = cuenta.cabecera(&mut db, seleccion, anio)?;
+        if montar {
+            super::vista::montar_administracion(&mut contenido, "Importaciones", clase.ruta());
+        }
         if let Some(retorno) = retorno_revision {
             contenido.push_str(&super::guia::pendientes(&mut db, &cuenta, &cabecera, &hoy, &retorno));
         }

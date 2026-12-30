@@ -4,6 +4,7 @@ use std::path::Path;
 pub(crate) struct Piloto {
     activo: bool,
     administracion: bool,
+    directorios: bool,
     usuarios: Vec<u64>,
     empresas: Vec<u64>,
 }
@@ -29,6 +30,7 @@ impl Piloto {
             (Some(usuarios), Some(empresas)) => Self {
                 activo: valor("INERTIA_FORMULARIOS") == "true",
                 administracion: valor("INERTIA_ADMINISTRACION") == "true",
+                directorios: valor("INERTIA_DIRECTORIOS") == "true",
                 usuarios,
                 empresas,
             },
@@ -46,6 +48,10 @@ impl Piloto {
         empresa: u64,
     ) -> bool {
         self.administracion && self.en_ambito(usuario, empresa)
+    }
+
+    pub(in crate::modulos) fn permite_directorios(&self, usuario: u64, empresa: u64) -> bool {
+        self.directorios && self.en_ambito(usuario, empresa)
     }
 
     fn en_ambito(&self, usuario: u64, empresa: u64) -> bool {
@@ -94,6 +100,17 @@ mod tests {
         assert!(!leer("true", "true", "error").permite(2, 4));
         assert!(leer("true", "true", "").permite(2, 4));
         let admin = leer("true", "false", "2");
+        assert!(!admin.permite_directorios(2, 4));
+        let comercial = Piloto::leer(&raiz, &|clave| match clave {
+            "INERTIA_ENABLED" | "INERTIA_DIRECTORIOS" => "true".into(),
+            "INERTIA_USUARIOS_IDS" => "2".into(),
+            "INERTIA_EMPRESAS_IDS" => "4".into(),
+            _ => String::new(),
+        });
+        assert!(comercial.permite_directorios(2, 4));
+        assert!(!comercial.permite_directorios(2, 3));
+        assert!(!comercial.permite_directorios(1, 4));
+        assert!(!comercial.permite_administracion(2, 4));
         assert!(admin.permite_administracion(2, 4));
         assert!(!admin.permite_administracion(3, 4));
         assert!(!admin.permite_administracion(2, 5));

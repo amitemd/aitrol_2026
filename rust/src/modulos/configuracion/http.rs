@@ -160,6 +160,8 @@ async fn mostrar_pagina(
     let base = estado.base.clone();
     let idioma = idioma(estado, headers);
     let contexto = estado.contexto(headers);
+    let piloto = estado.piloto.clone();
+    let nativo = estado.empresa_formularios.is_none();
     let resultado = tokio::task::spawn_blocking(move || {
         let mut db = Conexion::abrir(base)?;
         let Some(cuenta) = Cuenta::cargar(&mut db, id)? else {
@@ -173,7 +175,7 @@ async fn mostrar_pagina(
         }
         let (hoy, anio) = infraestructura::fecha(&mut db)?;
         let cabecera = cuenta.cabecera(&mut db, seleccion(contexto, empresa.id), anio)?;
-        let (titulo, contenido) = if let Some(paso) = paso {
+        let (titulo, mut contenido) = if let Some(paso) = paso {
             let ficha = persistencia::ficha(&mut db, empresa.id, paso)?;
             (
                 paso.titulo(),
@@ -189,6 +191,10 @@ async fn mostrar_pagina(
                 mostrar(&mut db, &cuenta, &cabecera, &hoy, mensaje, idioma)?,
             )
         };
+        if paso.is_none() && nativo && piloto.permite_administracion(id, empresa.id)
+            && contenido.contains("data-importaciones-titulo") {
+            vista::montar_administracion(&mut contenido, "Importaciones", RUTA);
+        }
         let status = if mensaje.is_some() {
             StatusCode::UNPROCESSABLE_ENTITY
         } else {

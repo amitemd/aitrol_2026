@@ -239,6 +239,9 @@ async fn indice(
                 ESTADO,
             ));
             contenido.push_str("</div></div>");
+            if sesion.inertia_administracion {
+                super::vista::montar_administracion(&mut contenido, "Mantenimiento", ESTADO);
+            }
             Ok(sin_cache(sesion.pagina(db, TITULO, MENU, &contenido)?))
         },
     )
@@ -468,7 +471,7 @@ fn vista(servicio: &Servicio, reinicio: Option<&str>) -> String {
         <h2 id="mantenimiento-rust-titulo" class="h5 mb-0"><i class="bi bi-hdd-stack me-2 text-primary" aria-hidden="true"></i>Servicio Aitrol Rust</h2>
         <span class="badge text-bg-{color}" data-rust-estado>{estado}</span></div>
         <div class="d-flex flex-wrap align-items-center gap-2">
-        <a class="btn btn-outline-primary" href="{RUTA}"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualizar estado</a>
+        <a data-actualizar-servicio class="btn btn-outline-primary" href="{RUTA}"><i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Actualizar estado</a>
         <form method="post" action="{REINICIAR}" data-confirmar-titulo="Reiniciar Aitrol"
             data-accion-confirmar="El servicio se interrumpirá brevemente para todos los usuarios." data-confirmar-boton="Reiniciar servicio">
         <button type="submit" data-reinicio-rust class="btn btn-outline-danger"{deshabilitado}>Reiniciar servicio</button></form></div></div>

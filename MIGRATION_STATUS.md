@@ -1,5 +1,16 @@
 # Estado de la migración
 
+## Inertia en administración y directorios comerciales · 29 de diciembre de 2026
+
+Las interfaces nuevas y las mejoras siguen el patrón Inertia con Vue y TypeScript. El servidor activo sigue siendo Rust nativo. La activación es gradual y conserva el HTML anterior cuando el módulo está desactivado.
+
+- Fase 8, cobertura parcial. Menú permite buscar mediante visitas Inertia y guardar con el controlador existente. Mantenimiento actualiza el informe bajo demanda. Importaciones filtra las categorías y los historiales compatibles. El reinicio, las cargas y el procesamiento de archivos conservan sus flujos anteriores.
+- Fase 9, cobertura parcial. Clientes y proveedores reutilizan el directorio y los controles de ficha, conservando el tamaño de página. Las escrituras siguen en el servidor existente.
+
+Actualizar el binario nativo, public/mantenimiento.js y los recursos generados por `npm --prefix resources/js/inertia run build`. Con INERTIA_ENABLED=true, activar INERTIA_ADMINISTRACION=true para la fase 8 e INERTIA_DIRECTORIOS=true para la fase 9. Reiniciar el servicio al cambiar la configuración. Las listas de usuarios y empresas siguen vigentes. Para revertir una fase, desactivar su variable y reiniciar. Sin migraciones de datos.
+
+El piloto de Laravel Rust sigue aislado. Cargo no resolvió index.crates.io. Con acceso a las dependencias, ejecutar `.\rust\laravel-piloto\probar.ps1` y, una vez iniciado, usar el mismo comando con `-Verificar` en otra consola. La comprobación consulta exclusivamente el piloto local en el puerto 8000.
+
 ## Alta de empleados desde el listado
 
 «Nuevo empleado» abre la ficha completa en el diálogo compartido de RR. HH. La ruta directa de creación queda disponible. Se mantienen los permisos, los adjuntos y el procesamiento del servidor. El cambio requiere actualizar el binario Rust.
@@ -50,9 +61,9 @@ La actualización requiere publicar el binario Rust y compilar el cliente con `n
 
 ## Enlaces vencidos de PayPhone
 
-Rust guarda el resultado de la verificación de un enlace vencido. Si la consulta de la pasarela indica que no encontró una transacción, la orden pasa a vencida y deja disponibles el nuevo enlace, el cambio de plan y la transferencia habilitada. Si la pasarela devuelve un resultado inconcluso, Aitrol muestra **Enlace vencido · cobro por revisar** y mantiene la consulta y la revisión administrativa. Una confirmación posterior de cobro sigue el flujo de activación o queda por conciliar si ya existe otro intento.
+El diálogo de transferencia comprueba el intento de PayPhone al abrirse. Con el vencimiento verificado, muestra la cuenta receptora aunque PayPhone siga sin resolver el cobro, siempre que la consulta no indique una transacción identificada o una confirmación en curso. Al recibir el comprobante, Aitrol registra una orden bancaria con referencia propia y conserva el intento de PayPhone en el historial. Si aparece un cobro tardío tras el cambio, queda por conciliar. Para generar otro enlace de PayPhone se sigue comprobando el cierre del intento anterior.
 
-Pasaron las 191 pruebas ordinarias y las integraciones de registro y transferencia en PostgreSQL descartable con PayPhone simulado. En Edge local se comprobó que la consulta automática actualiza el aviso y habilita las acciones de pago cuando la consulta confirma el vencimiento sin encontrar un cobro.
+Pasaron 200 pruebas ordinarias y las integraciones de transferencia y registro en bases PostgreSQL descartables con PayPhone simulado. Se verificó el acceso a la cuenta receptora tras el vencimiento, la conservación del intento previo ante un envío inválido y el registro separado de un cobro tardío.
 
 ## Avisos y transferencias en el diálogo de pago
 

@@ -89,12 +89,12 @@
         actualizarBotones();
     }
 
-    async function consultar() {
+    async function consultar(rutaManual) {
         if (consultando) return;
         consultando = true;
         const anterior = revision;
         try {
-            const respuesta = await fetch(panel.dataset.estadoUrl, {
+            const respuesta = await fetch(rutaManual || panel.dataset.estadoUrl, {
                 headers: {Accept: 'application/json'}, cache: 'no-store', signal: AbortSignal.timeout(4500),
             });
             if (!respuesta.ok) throw new Error('Estado no disponible.');
@@ -102,7 +102,21 @@
             if (anterior === revision) {
                 estadoDisponible = true;
                 conexion.hidden = true;
+                if (rutaManual) {
+                    if (typeof datos.detalle !== 'string') throw new Error('Informe incompleto.');
+                    if (!datos.servicioRust) {
+                        const activo = datos.activo;
+                        datos.servicioRust = {
+                            estado: activo === true ? 'Activo' : activo === false ? 'No activo' : 'Estado no disponible',
+                            color: activo === true ? 'success' : activo === false ? 'warning' : 'secondary',
+                            disponible: datos.reinicio_disponible,
+                            pendiente: datos.reinicio_pendiente,
+                            nota: datos.problema_reinicio || (datos.reinicio_pendiente ? 'Hay un reinicio pendiente.' : ''),
+                        };
+                    }
+                }
                 mostrar(datos);
+                return datos;
             }
         } catch {
             if (anterior === revision) {
@@ -117,6 +131,13 @@
             temporizador = setTimeout(consultar, !estadoDisponible ? 5000 : ocupado ? 1500 : 12000);
         }
     }
+
+    panel.aitrolConsultarServicio = async () => {
+        if (consultando || enviando) return null;
+        const url = new URL(panel.dataset.estadoUrl, location.href);
+        url.searchParams.delete('cola');
+        return consultar(url);
+    };
 
     panel.addEventListener('submit', async (evento) => {
         const formulario = evento.target;

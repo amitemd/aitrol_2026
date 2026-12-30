@@ -52,7 +52,7 @@ async fn formulario(
     Query(filtros): Query<HashMap<String, String>>,
 ) -> Response {
     let json = nativo::espera_json(&h);
-    atender(estado, h, true, move |db, c, _, _| {
+    atender(estado, h, true, move |db, c, estado, _| {
         let banco = bancos::vigente(db)?
             .ok_or(Error::Campo("El pago por transferencia todavía no está habilitado."))?;
         let solicitud = filtros.get("empresa").map(|id| id.parse::<u64>()).transpose()
@@ -72,8 +72,10 @@ async fn formulario(
             }
             return Ok(Redirect::to(&format!("/registro/completar/{id}")).into_response());
         }
+        let mut plan = filtros.get("plan").cloned();
+        let mut enlace_vencido = false;
         if let Some(id) = empresa.and_then(|empresa| empresa.pendiente) {
-            let pago = datos::pago(db, c, id)?;
+            let mut pago = datos::pago(db, c, id)?;
             if pago.modo == "transfer" {
                 if json {
                     let prueba_vigente = pago.prueba_hasta.unwrap_or(0) > datos::ahora(db)?;
@@ -81,24 +83,52 @@ async fn formulario(
                 }
                 return Ok(Redirect::to("/").into_response());
             }
-            let mensaje = if pago.estado == "vencido_revision" {
-                vista::PAGO_VENCIDO_POR_REVISAR
-            } else if filtros.contains_key("pendiente") {
-                "PayPhone aún muestra esta orden como pendiente. Cuando confirme el cierre sin cobro, podrás consultar los datos bancarios."
+            if !filtros.contains_key("pendiente") && estado.registro.disponible()
+                && estado.registro.modo() == pago.modo
+            {
+                match super::procesar_pago(db, c, estado, id, false) {
+                    Ok(resultado) => pago = resultado.pago,
+                    Err(Error::Limite | Error::Pasarela(_)) => pago = datos::pago(db, c, id)?,
+                    Err(error) => return Err(error),
+                }
+            }
+            if pago.estado == "pagado" {
+                let destino = format!("/registro/completar/{id}");
+                if json {
+                    return Ok(paso_bancario("Pago confirmado", "Completa los datos de tu empresa para continuar.", &destino, "Registrar empresa", true));
+                }
+                return Ok(Redirect::to(&destino).into_response());
+            }
+            if pago.estado == "aplicado" {
+                if json {
+                    return Ok(paso_bancario("Pago confirmado", "La suscripción está activa.", RUTA, "Ver mis empresas", true));
+                }
+                return Ok(Redirect::to(RUTA).into_response());
+            }
+            if matches!(pago.estado.as_str(), "vencido_transferible" | "vencido" | "cerrado_revision" | "canceled" | "rejected" | "prueba") {
+                enlace_vencido = pago.estado == "vencido_transferible";
+                plan.get_or_insert(pago.codigo_plan);
             } else {
-                "Hay un intento de pago con PayPhone. Comprueba su estado para continuar."
-            };
-            let aviso = format!(r#"<section class="card card-body suscripcion-transferencia p-4"><h1 class="h4" data-transferencia-titulo>Transferencia o depósito</h1>
+                let mensaje = if pago.estado == "vencido_revision" {
+                    vista::PAGO_VENCIDO_POR_REVISAR
+                } else if filtros.contains_key("pendiente") {
+                    "PayPhone aún muestra esta orden como pendiente. Cuando confirme el cierre sin cobro, podrás consultar los datos bancarios."
+                } else {
+                    "Hay un intento de pago con PayPhone. Comprueba su estado para continuar."
+                };
+                let aviso = format!(r#"<section class="card card-body suscripcion-transferencia p-4"><h1 class="h4" data-transferencia-titulo>Transferencia o depósito</h1>
                 <p role="status">{mensaje}</p><p class="small text-body-secondary">Orden Aitrol #{id}</p>
                 <form method="post" action="{RUTA_TRANSFERENCIA}/comprobar/{id}" data-transferencia-comprobar class="d-flex flex-wrap gap-2"><button class="btn btn-primary">Comprobar estado en PayPhone</button><a class="btn btn-outline-secondary" href="/" data-transferencia-regresar>Volver al panel</a></form></section>"#);
-            return Ok(pagina_bancaria(&aviso, json));
+                return Ok(pagina_bancaria(&aviso, json));
+            }
         }
         let mut html = format!(r#"<div class="suscripcion-transferencia"><header class="d-flex align-items-center justify-content-between gap-3 mb-3" data-transferencia-titulo><h1 class="h3 mb-0">Transferencia o depósito</h1><a class="btn btn-outline-secondary" href="/">Volver al panel</a></header>
-            <div class="row g-3"><section class="col-lg-4"><div class="card card-body p-4 h-100"><h2 class="h5"><i class="bi bi-bank me-2" aria-hidden="true"></i>Cuenta receptora</h2><dl class="mb-3">
+            {}<div class="row g-3"><section class="col-lg-4"><div class="card card-body p-4 h-100"><h2 class="h5"><i class="bi bi-bank me-2" aria-hidden="true"></i>Cuenta receptora</h2><dl class="mb-3">
             <dt>Banco</dt><dd>{}</dd><dt>Titular</dt><dd>{}</dd><dt>Tipo de cuenta</dt><dd>{}</dd><dt>Número de cuenta</dt><dd class="font-monospace">{}</dd></dl>
             <p>Transfiere o deposita el total del plan que elijas y guarda tu comprobante.</p><p class="small text-body-secondary mb-0">Al enviarlo, tienes acceso temporal mientras revisamos el abono. Dura 36 horas de lunes a jueves y 72 horas de viernes a domingo, según la hora de Ecuador. Si vence, el acceso operativo se pausa hasta confirmar el pago.</p></div></section>
             <section class="col-lg-8"><div class="card card-body p-4"><h2 class="h5">Envía tu comprobante</h2><form method="post" action="{RUTA_TRANSFERENCIA}" enctype="multipart/form-data" data-transferencia-enviar class="d-grid gap-3">
             <input type="hidden" name="banco_receptor" value="{}">"#,
+            if enlace_vencido { r#"<p class="alert alert-info">El enlace de PayPhone venció. Puedes pagar por transferencia o depósito. Si tu banco ya muestra un cargo de PayPhone, compártelo con el administrador antes de hacer otro pago.</p>"# } else { "" },
             e(&banco.nombre), e(&banco.titular), e(&banco.tipo), e(&banco.numero), banco.id);
         if let Some(id) = solicitud {
             write!(html, r#"<input type="hidden" name="empresa" value="{id}">"#).unwrap();
@@ -107,7 +137,7 @@ async fn formulario(
         if !planes.iter().any(|p| p.activo) {
             return Err(Error::Campo("Todavía no hay planes disponibles."));
         }
-        html.push_str(&vista::opciones_planes_con(&planes, filtros.get("plan").map(String::as_str)));
+        html.push_str(&vista::opciones_planes_con(&planes, plan.as_deref()));
         if solicitud.is_none() {
             html.push_str(&vista::documento_pagador("documento-transferencia"));
         }
@@ -635,14 +665,18 @@ mod pruebas {
         assert!(revision_modal["formulario"].as_str().unwrap().ends_with("&pendiente=1"));
         assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
         let orden = datos::pago(&mut db, &cuenta, pago_anterior).unwrap();
-        let sin_cobro = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let verificado = sin_cobro.clone();
+        let situacion = std::sync::Arc::new(std::sync::Mutex::new("pending"));
+        let simulada = situacion.clone();
         estado_consulta.registro.simulador = Some(std::sync::Arc::new(move |metodo, _, _| {
+            let verificacion = *simulada.lock().unwrap();
+            let aprobado = verificacion == "confirmed";
             (200, json!({"id":"00000000000000000000000000000003","reference":orden.referencia,
                 "provider":"payphone","mode":"live","currency":"USD","demo":false,
                 "amount":orden.monto,"amountWithTax":orden.gravado,"tax":orden.impuesto,
-                "status":"pending","transactionId":null,"payment_url":null,"expires_at":"2020-01-01T00:00:00Z",
-                "verification":(metodo=="POST").then(|| if verificado.load(std::sync::atomic::Ordering::Relaxed) { "not_found" } else { "lookup_denied" })}))
+                "status":if aprobado { "paid" } else { "pending" },
+                "transactionId":aprobado.then_some(123456783),"confirmed_at":aprobado.then_some("2026-12-29T13:00:00Z"),
+                "payment_url":null,"expires_at":"2020-01-01T00:00:00Z",
+                "verification":(metodo=="POST").then_some(verificacion)}))
         }));
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (pago_anterior,)).unwrap();
         let sin_resultado = comprobar_payphone(State(estado_consulta.clone()), h_modal.clone(), Path(pago_anterior)).await;
@@ -654,21 +688,23 @@ mod pruebas {
         let aviso = aviso["contenido"].as_str().unwrap();
         assert!(aviso.contains(vista::PAGO_VENCIDO));
         assert!(!aviso.contains("0000123456"));
-        sin_cobro.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(guardar_transferencia(&mut db, &cuenta, &datos_transferencia, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
+        *situacion.lock().unwrap() = "lookup_denied";
         db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (pago_anterior,)).unwrap();
-        let cierre = comprobar_payphone(State(estado_consulta), h_modal.clone(), Path(pago_anterior)).await;
-        assert_eq!(cierre.status(), StatusCode::OK);
-        assert!(!leer_modal(cierre).await["formulario"].as_str().unwrap().contains("pendiente"));
-        assert_eq!(datos::pago(&mut db, &cuenta, pago_anterior).unwrap().estado, "vencido");
-        let disponible = formulario(State(estado.clone()), h.clone(), Query(HashMap::new())).await;
+        let disponible = formulario(State(estado_consulta.clone()), h.clone(), Query(HashMap::new())).await;
         assert_eq!(disponible.status(), StatusCode::OK);
         let disponible = to_bytes(disponible.into_body(), 100_000).await.unwrap();
         assert!(String::from_utf8_lossy(&disponible).contains("0000123456"));
+        assert_eq!(datos::pago(&mut db, &cuenta, pago_anterior).unwrap().estado, "vencido_transferible");
         let disponible_modal = formulario(State(estado.clone()), h_modal.clone(), Query(HashMap::new())).await;
         let disponible_modal = leer_modal(disponible_modal).await;
         let contenido = disponible_modal["contenido"].as_str().unwrap();
         assert!(contenido.contains("data-transferencia-enviar"));
         assert!(contenido.contains(r#"for="documento-transferencia""#));
+        let mut plan_invalido = datos_transferencia.clone();
+        plan_invalido.insert("plan".into(), "no-disponible".into());
+        assert!(matches!(guardar_transferencia(&mut db, &cuenta, &plan_invalido, &STANDARD.encode(archivo)), Err(Error::Campo(_))));
+        assert_eq!(datos::pago(&mut db, &cuenta, pago_anterior).unwrap().estado, "vencido_transferible");
         let deshabilitado = bancos::guardar(
             State(estado.clone()),
             admin_h.clone(),
@@ -740,6 +776,15 @@ mod pruebas {
         );
         let p = datos::pago(&mut db, &cuenta, id).unwrap();
         assert_eq!(p.estado, "transferencia");
+        assert_ne!(id, pago_anterior);
+        let anterior = datos::pago(&mut db, &cuenta, pago_anterior).unwrap();
+        assert_ne!(anterior.referencia, p.referencia);
+        assert_eq!(anterior.estado, "vencido_transferencia");
+        *situacion.lock().unwrap() = "confirmed";
+        db.exec_drop("UPDATE saas_pagos SET ultima_consulta=0 WHERE id=?", (pago_anterior,)).unwrap();
+        let tardio = super::super::procesar_pago(&mut db, &cuenta, &estado_consulta, pago_anterior, false).unwrap();
+        assert_eq!(tardio.pago.estado, "cobro_en_revision");
+        assert_eq!(datos::pago(&mut db, &cuenta, id).unwrap().estado, "transferencia");
         assert!(
             (129_550..=259_200)
                 .contains(&(p.prueba_hasta.unwrap() - datos::ahora(&mut db).unwrap()))

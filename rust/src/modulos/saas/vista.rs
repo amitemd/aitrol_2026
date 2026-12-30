@@ -339,6 +339,14 @@ pub(super) const PAGO_VENCIDO: &str = "El enlace de PayPhone venció";
 pub(super) const PAGO_VENCIDO_POR_REVISAR: &str = "El enlace de PayPhone venció. El resultado del cobro sigue por confirmar. Comparte el número de orden con el administrador para que lo revise en PayPhone.";
 pub(super) const PAGO_VENCIDO_SIN_COBRO: &str = "El enlace de PayPhone venció y la consulta no encontró un cobro. Genera otro enlace o elige transferencia si está disponible.";
 
+pub(super) fn mensaje_vencido(pago: &Pago) -> &'static str {
+    if pago.estado == "vencido_transferible" {
+        "El enlace de PayPhone venció. Puedes continuar por transferencia o depósito si está disponible."
+    } else {
+        PAGO_VENCIDO_POR_REVISAR
+    }
+}
+
 pub(super) fn plan_con_pago_en_curso(destino: &str, titulo: &str, mensaje: &str) -> Html<String> {
     pagina("Cambiar de plan", &format!(r#"<section class="card card-body p-4"><h1 class="h4">{}</h1><p>{}</p><a class="btn btn-outline-primary align-self-start" href="{}">Volver a los planes</a></section>"#, e(titulo), e(mensaje), e(destino)))
 }
@@ -393,12 +401,12 @@ pub(super) fn formulario_pago_pendiente(p: &Pago) -> String {
     let mensaje = match p.estado.as_str() {
         "created" => "Tu orden está lista para pagar con PayPhone.",
         "preparing" | "pending" | "review" => "El pago todavía está pendiente de confirmación.",
-        "vencido_revision" => PAGO_VENCIDO_POR_REVISAR,
+        "vencido_revision" | "vencido_transferible" => mensaje_vencido(p),
         "cerrado_revision" => "La revisión confirmó el cierre sin cobro. Puedes elegir cómo continuar.",
         "vencido" => PAGO_VENCIDO_SIN_COBRO,
         _ => "",
     };
-    let puede_preparar = !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision" | "vencido_revision" | "vencido");
+    let puede_preparar = !p.vencido_por_revisar() && !matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision" | "vencido" | "vencido_transferencia");
     let reintentar = matches!(p.estado.as_str(), "pending" | "review" | "cerrado_revision" | "vencido");
     bloque_payphone(&contenido_pago_payphone(p, puede_preparar, reintentar), mensaje)
 }
@@ -420,7 +428,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool, seguimiento: bool) -> String
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
     ficha_plan(&mut condiciones, &p.condiciones);
-    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido") {
+    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido" | "vencido_transferencia") {
         String::new()
     } else {
         acciones_payphone(p.id, puede_preparar, p.admite_seguimiento())
@@ -430,7 +438,7 @@ pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar
     } else {
         String::new()
     };
-    let referencia = if matches!(p.estado.as_str(), "pending" | "review" | "vencido_revision" | "cobro_en_revision") {
+    let referencia = if p.vencido_por_revisar() || matches!(p.estado.as_str(), "pending" | "review" | "cobro_en_revision") {
         format!(r#"<p class="small text-body-secondary mt-2 mb-0">Orden Aitrol <strong>#{}</strong>. Comparte este número con el administrador si necesitas una revisión.</p>"#, p.id)
     } else {
         String::new()
@@ -546,7 +554,7 @@ pub(super) fn panel(
             html.push_str(r#"<p class="small text-body-secondary mb-0">Transferencia en revisión</p>"#);
         } else if let Some(pago) = empresa.pendiente {
             let pendiente = pagos.iter().find(|p| p.id == pago);
-            if let Some(orden) = pendiente.filter(|orden| orden.estado == "vencido_revision") {
+            if let Some(orden) = pendiente.filter(|orden| orden.vencido_por_revisar()) {
                 html.push_str(&formulario_pago_pendiente(orden));
             } else {
                 let seguimiento = pendiente.is_some_and(Pago::admite_seguimiento);
@@ -596,6 +604,8 @@ pub(super) fn panel(
             "rejected" => "Rechazado",
             "canceled" => "Cancelado",
             "vencido_revision" => "Enlace vencido · cobro por revisar",
+            "vencido_transferible" => "Enlace vencido · admite transferencia",
+            "vencido_transferencia" => "Enlace vencido · cambió a transferencia",
             "cerrado_revision" => "Cerrado por revisión",
             "vencido" if p.id_pago.is_some() => "Enlace vencido · sin cobro detectado",
             "vencido" => "Orden reemplazada",
