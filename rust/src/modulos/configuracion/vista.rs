@@ -9,12 +9,16 @@ use super::{
 };
 
 pub(super) fn montar_directorio(html: &mut String, ruta: &str) {
+    montar_administracion(html, "Directorio", ruta);
+}
+
+pub(super) fn montar_administracion(html: &mut String, componente: &str, ruta: &str) {
     let pagina = serde_json::json!({
-        "component": "Administracion/Directorio",
-        "version": "administracion-1",
+        "component": format!("Administracion/{componente}"),
+        "version": "administracion-2",
         "props": { "ruta": ruta, "errors": {} }
     });
-    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=5"></script>"#, escapar(&pagina.to_string())).unwrap();
+    write!(html, r#"<div id="aitrol-directorio" data-page="{}"></div><script type="module" src="/inertia-formularios.js?v=6"></script>"#, escapar(&pagina.to_string())).unwrap();
 }
 
 pub(super) fn listar_sucursales(registros: &[Sucursal], filtro: Option<&str>) -> String {

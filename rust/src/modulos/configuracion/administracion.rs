@@ -359,3 +359,13 @@ pub(in crate::modulos) fn bandera(valor: &Value) -> Option<bool> {
         _ => None,
     })
 }
+
+#[cfg(test)]
+pub(super) fn conexion_prueba_administrativa() -> Conexion {
+    let perfil = std::path::PathBuf::from(std::env::var_os("AITROL_PRUEBA_PERFIL_POSTGRES").unwrap());
+    let config = crate::nativo::leer_perfil(&perfil).unwrap();
+    assert_eq!(config["DB_CONNECTION"], "pgsql");
+    assert_eq!(config["DB_HOST"], "127.0.0.1");
+    assert_eq!(config["DB_DATABASE"], "aitrol_pruebas");
+    Conexion::abrir(crate::nativo::configurar_base(&config).unwrap()).unwrap()
+}

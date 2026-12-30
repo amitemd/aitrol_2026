@@ -71,12 +71,11 @@ async fn indice(
         let guardado = filtros
             .get("estado")
             .is_some_and(|estado| estado == "guardado");
-        sesion.pagina(
-            db,
-            "Ubicaciones",
-            CLAVE,
-            &vista(guardado, None, &Value::Null),
-        )
+        let mut html = vista(guardado, None, &Value::Null);
+        if sesion.inertia_administracion {
+            super::vista::montar_administracion(&mut html, "Ubicaciones", RUTA_UBICACIONES);
+        }
+        sesion.pagina(db, "Ubicaciones", CLAVE, &html)
     })
     .await
 }
@@ -327,7 +326,7 @@ fn vista(guardado: bool, error: Option<&str>, datos: &Value) -> String {
         <label class="form-label d-block">Provincia o estado<select class="form-select" data-ubicacion-provincia disabled><option value="">Seleccionar</option></select></label>
         <label class="form-label d-block">Ciudad<select class="form-select" data-ubicacion-ciudad disabled><option value="">Seleccionar</option></select></label>
         <p class="form-text" data-ubicacion-estado role="status"></p></div></section></div>
-        <div class="col-lg-6"><form method="post" class="card" action="{RUTA_UBICACIONES}">
+        <div class="col-lg-6"><form method="post" data-alta-ubicacion class="card" action="{RUTA_UBICACIONES}">
         <div class="card-header"><h2 class="h5 mb-0">Agregar ubicación</h2></div>
         <div class="card-body" data-ubicacion data-url="{OPCIONES}">
         <label class="form-label d-block">Tipo<select data-ubicacion-tipo name="tipo" class="form-select">
@@ -341,4 +340,35 @@ fn vista(guardado: bool, error: Option<&str>, datos: &Value) -> String {
         seleccion("pais"), seleccion("provincia"), seleccion("ciudad"), e(datos["nombre"].as_str().unwrap_or_default()),
         e(datos["codigo"].as_str().unwrap_or_default()), entero(&datos["id_pais"]).map(|id| id.to_string()).unwrap_or_default()).unwrap();
     html
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    #[ignore = "requiere PostgreSQL local descartable"]
+    fn administracion_pg_ubicaciones_valida_padres_y_duplicados() {
+        let mut db = administracion::conexion_prueba_administrativa();
+        for sql in [
+            "CREATE TEMP TABLE paises(id BIGSERIAL PRIMARY KEY, codigo TEXT UNIQUE, nombre TEXT)",
+            "CREATE TEMP TABLE provincias(id BIGSERIAL PRIMARY KEY, id_pais BIGINT, nombre TEXT)",
+            "CREATE TEMP TABLE ciudades(id BIGSERIAL PRIMARY KEY, id_provincia BIGINT, nombre TEXT)",
+        ] {
+            db.exec_drop(sql, ()).unwrap();
+        }
+        let pais = json!({"tipo":"pais","codigo":"ec","nombre":"Ecuador"});
+        insertar(&mut db, &pais).unwrap();
+        assert!(matches!(insertar(&mut db, &pais), Err(Error::Campo("nombre", _))));
+        insertar(&mut db, &json!({"tipo":"provincia","nombre":"Guayas","id_pais":"1"})).unwrap();
+        let mut ciudad = json!({"tipo":"ciudad","nombre":"Guayaquil","id_provincia":"99"});
+        assert!(matches!(insertar(&mut db, &ciudad), Err(Error::Campo("id_provincia", _))));
+        ciudad["id_provincia"] = json!("1");
+        insertar(&mut db, &ciudad).unwrap();
+        let filtros = HashMap::from([("ciudad".into(),"1".into()),("seleccion".into(),"1".into())]);
+        let seleccion = consultar(&mut db, &filtros).unwrap();
+        assert_eq!(seleccion["pais"]["text"], "Ecuador");
+        assert_eq!(seleccion["provincia"]["text"], "Guayas");
+        assert_eq!(seleccion["ciudad"]["text"], "Guayaquil");
+    }
 }

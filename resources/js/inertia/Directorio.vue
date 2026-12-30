@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
+import Ficha from './Ficha.vue';
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{ ruta: string }>();
@@ -91,6 +92,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+    <Ficha />
     <Teleport v-if="activo && formulario" :to="formulario">
         <button v-if="texto || fallo" type="button" class="btn btn-outline-secondary" @click="restablecer">Limpiar</button>
         <span class="align-self-center" role="status">

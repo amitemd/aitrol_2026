@@ -1,5 +1,15 @@
 # Matriz de paridad HTTP
 
+## Fases 6 y 7 de administración
+
+| Flujo | Evidencia local | Verificación pendiente |
+| --- | --- | --- |
+| Roles y permisos por usuario | Edge con respuestas simuladas comprobó filtros, conservación de permisos ocultos, herencia y denegación, rechazo 422 y un solo envío simultáneo. PostgreSQL temporal comprobó alta y edición de rol, rechazo de acceso cruzado y preservación de asignaciones ante un permiso ajeno. | Edición con sesión real, Select2 y verificación de permisos efectivos tras guardar. |
+| Ubicaciones | Edge simulado comprobó rechazo y reintento manteniendo la provincia. PostgreSQL temporal probó alta de país, provincia y ciudad, duplicado, padre inválido y lectura de la jerarquía. | Alta y búsqueda en el catálogo con sesión real. |
+| Fichas administrativas | Edge con una ficha de prueba y listados.js comprobó enfoque del primer campo pendiente, aviso de cambios, cierre y reapertura sin arrastrar el estado. | Guardado autenticado de cada ficha, adjuntos y diálogos en el panel de pestañas. |
+
+Cliente Vue compilado con TypeScript y Vite. La ejecución de configuración de Rust aprobó 52 pruebas y omitió 10. Dos de estas últimas se ejecutaron después en una instancia PostgreSQL descartable y pasaron. Falta verificar MariaDB y el VPS. No se declara paridad completa.
+
 ## Fase 5 de administración
 
 | Rutas GET | Alcance | Evidencia |

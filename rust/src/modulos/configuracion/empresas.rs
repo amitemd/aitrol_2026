@@ -207,18 +207,17 @@ async fn editar(State(estado): State<Estado>, headers: HeaderMap, Path(id): Path
         move |db, sesion| {
             verificar_empresa(sesion.empresa, id)?;
             let registro = empresa(db, id)?;
-            sesion.pagina(
-                db,
-                "Editar empresa",
-                MENU,
-                &vista::editar(
-                    &registro,
-                    sesion.cuenta.usuario.administrador,
-                    sesion.cuenta.permiso("contabilidad.periodos.index", "leer"),
-                    ambiente_del_servidor,
-                    envio_produccion,
-                ),
-            )
+            let mut html = vista::editar(
+                &registro,
+                sesion.cuenta.usuario.administrador,
+                sesion.cuenta.permiso("contabilidad.periodos.index", "leer"),
+                ambiente_del_servidor,
+                envio_produccion,
+            );
+            if sesion.inertia_administracion {
+                super::vista::montar_administracion(&mut html, "Ficha", RUTA_EMPRESAS);
+            }
+            sesion.pagina(db, "Editar empresa", MENU, &html)
         },
     )
     .await

@@ -95,7 +95,7 @@ async fn indice(
                 Some("eliminado") => Some("Rol eliminado."),
                 _ => None,
             };
-            let html = vista_roles(
+            let mut html = vista_roles(
                 &roles,
                 &permisos,
                 rol.map(|(id, _)| *id),
@@ -104,6 +104,9 @@ async fn indice(
                 aviso,
                 None,
             );
+            if sesion.inertia_administracion {
+                super::vista::montar_administracion(&mut html, "Permisos", RUTA);
+            }
             sesion.pagina(db, "Roles y permisos", CLAVE, &html)
         },
     )
@@ -311,7 +314,10 @@ async fn permisos_usuario(
         let directos: HashMap<u64, bool> = db.exec::<(u64, bool), _>(
             "SELECT id_permiso, permitido FROM permiso_usuario WHERE id_empresa = ? AND id_usuario = ?", (sesion.empresa, id),
         )?.into_iter().collect();
-        let html = vista_usuario(id, &nombre, &roles, &permisos, &asignados, &directos);
+        let mut html = vista_usuario(id, &nombre, &roles, &permisos, &asignados, &directos);
+        if sesion.inertia_administracion {
+            super::vista::montar_administracion(&mut html, "Permisos", USUARIOS);
+        }
         sesion.pagina(db, "Permisos del usuario", "configuracion.usuarios.index", &html)
     }).await
 }
@@ -409,7 +415,7 @@ fn vista_roles(
         )
         .unwrap();
     }
-    html.push_str(r#"<div class="row g-3"><div class="col-lg-4"><div class="card"><div class="card-header"><h2 class="h5 mb-0">Roles</h2></div><div class="list-group list-group-flush">"#);
+    html.push_str(r#"<div class="row g-3"><div class="col-lg-4"><div class="card"><div class="card-header"><h2 class="h5 mb-0">Roles</h2></div><div data-lista-roles class="list-group list-group-flush">"#);
     for (rol, etiqueta) in roles {
         let activo = if id == Some(*rol) { " active" } else { "" };
         let aria = if id == Some(*rol) {
@@ -429,7 +435,7 @@ fn vista_roles(
     };
     let accion = id.map_or_else(|| RUTA.into(), |id| format!("{RUTA}/{id}"));
     write!(html, r#"</div></div></div><div class="col-lg-8"><section class="card"><div class="card-body">
-        <h2 class="h5">{titulo}</h2><form method="post" action="{accion}"><label class="form-label d-block">Nombre
+        <h2 class="h5">{titulo}</h2><form method="post" data-accesos="rol" action="{accion}"><label class="form-label d-block">Nombre
         <input class="form-control" name="nombre" required maxlength="100" value="{}"></label>"#, e(nombre)).unwrap();
     if id.is_some() {
         html.push_str(r#"<input type="hidden" name="_method" value="PUT">"#);
@@ -462,7 +468,7 @@ fn vista_usuario(
     directos: &HashMap<u64, bool>,
 ) -> String {
     let mut html = format!(
-        r#"<h1 class="h4">Permisos de {}</h1><form method="post" action="{USUARIOS}/{id}/permisos">
+        r#"<h1 class="h4">Permisos de {}</h1><form method="post" data-accesos="usuario" action="{USUARIOS}/{id}/permisos">
         <input type="hidden" name="_method" value="PUT"><section class="card mb-3"><div class="card-body"><h2 class="h5">Roles asignados</h2>"#,
         e(nombre)
     );
@@ -512,7 +518,7 @@ fn matriz(
     for (opcion, acciones) in grupos {
         write!(
             html,
-            r#"<fieldset class="border-bottom py-2"><legend class="fs-6 mb-1">{}</legend>"#,
+            r#"<fieldset data-grupo-acceso class="border-bottom py-2"><legend class="fs-6 mb-1">{}</legend>"#,
             e(administracion::permiso_nombre(opcion))
         )
         .unwrap();
@@ -527,5 +533,54 @@ fn matriz(
             control(html, id, &e(etiqueta));
         }
         html.push_str("</fieldset>");
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn conserva_permisos_directos_y_separa_el_borrado_del_editor() {
+        let permisos = [(3, "ventas".into(), "leer".into()), (7, "compras".into(), "escribir".into())];
+        let excepciones = directos(&json!({"3":"0","7":"","9":"1"})).unwrap();
+        assert_eq!(excepciones, HashMap::from([(3, false), (9, true)]));
+        assert!(validar_permisos(&permisos, excepciones.keys().copied()).is_err());
+        let html = vista_usuario(1, "<Ana>", &[], &permisos, &[], &excepciones);
+        assert!(html.contains("&lt;Ana&gt;"));
+        assert!(html.contains(r#"value="0" selected>Denegar"#));
+        assert!(html.contains(r#"value="" selected>Heredar"#));
+        let rol = vista_roles(&[], &permisos, Some(2), "Caja", &[3], None, None);
+        assert_eq!(rol.matches("data-accesos=").count(), 1);
+        assert_eq!(rol.matches("data-grupo-acceso").count(), 2);
+        assert!(rol.contains(r#"value="3" checked"#));
+        assert!(rol.contains(r#"value="DELETE""#));
+    }
+
+    #[test]
+    #[ignore = "requiere PostgreSQL local descartable"]
+    fn administracion_pg_rol_respeta_la_empresa_y_conserva_permisos_ante_error() {
+        let mut db = administracion::conexion_prueba_administrativa();
+        for sql in [
+            "CREATE TEMP TABLE erp_empresas(id BIGINT PRIMARY KEY)",
+            "CREATE TEMP TABLE roles(id BIGSERIAL PRIMARY KEY, id_empresa BIGINT, nombre TEXT, id_usuario_creacion BIGINT, created_at TIMESTAMP, id_usuario_modificacion BIGINT, updated_at TIMESTAMP, UNIQUE(id_empresa,nombre))",
+            "CREATE TEMP TABLE permisos(id BIGINT, id_empresa BIGINT, opcion TEXT, accion TEXT)",
+            "CREATE TEMP TABLE permiso_rol(id_empresa BIGINT, id_rol BIGINT, id_permiso BIGINT)",
+            "INSERT INTO pg_temp.erp_empresas VALUES (1),(2)",
+            "INSERT INTO pg_temp.permisos VALUES (4,1,'ventas','leer'),(5,2,'ventas','leer')",
+        ] {
+            db.exec_drop(sql, ()).unwrap();
+        }
+        let datos = json!({"nombre":"Caja","permisos":["4"]});
+        persistir(&mut db, 1, 8, None, &datos).unwrap();
+        let id = roles(&mut db, 1).unwrap()[0].0;
+        assert!(matches!(persistir(&mut db, 2, 9, Some(id), &datos), Err(Error::Estado(StatusCode::NOT_FOUND))));
+        let ajeno = json!({"nombre":"Otro","permisos":["5"]});
+        assert!(matches!(persistir(&mut db, 1, 8, Some(id), &ajeno), Err(Error::Campo("permisos", _))));
+        assert_eq!(seleccion(&mut db, 1, id).unwrap(), vec![4]);
+        persistir(&mut db, 1, 8, Some(id), &json!({"nombre":"Cambio"})).unwrap();
+        assert!(seleccion(&mut db, 1, id).unwrap().is_empty());
+        assert_eq!(roles(&mut db, 1).unwrap()[0].1, "Cambio");
     }
 }

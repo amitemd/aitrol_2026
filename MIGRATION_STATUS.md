@@ -1,5 +1,17 @@
 # Estado de la migración
 
+## Fase 6 de roles, permisos y ubicaciones
+
+El servicio Rust nativo monta Administracion/Permisos para gestionar roles y excepciones por usuario. Vue filtra los controles existentes por texto y estado. Ocultar una opción mantiene su valor durante el envío. La creación y edición conservan los destinos y validaciones del servidor. Tras guardar se vuelve al listado correspondiente. La eliminación conserva su confirmación HTML independiente.
+
+Administracion/Ubicaciones conserva el explorador y los selectores dependientes. La captura mantiene los datos ante errores, evita envíos simultáneos y permite registrar otra ubicación conservando la selección superior tras la confirmación.
+
+## Fase 7 de fichas administrativas
+
+Administracion/Ficha complementa el alta y edición de usuarios y sucursales y la edición de la empresa activa. Funciona en las páginas individuales y desde el directorio con el diálogo compartido. Indica cambios pendientes y permite enfocar el primer campo obligatorio visible que no supera la validación del navegador. No se guardan borradores automáticos. Las rutas de escritura, adjuntos y validación final se mantienen en el flujo existente.
+
+Ambas fases reutilizan INERTIA_ENABLED e INERTIA_ADMINISTRACION, los límites de usuarios y empresas y el cliente compilado de la fase 5. Para probarlas se necesitan el binario nativo actualizado, public/listados.js y el resultado de npm --prefix resources/js/inertia run build. No requieren variables adicionales ni migraciones. Desactivar INERTIA_ADMINISTRACION y reiniciar revierte las mejoras administrativas de las fases 5 a 7. La migración de estas vistas es parcial. El piloto de Laravel Rust sigue separado y requiere acceso a crates.io.
+
 ## Fase 5 de administración
 
 Los listados nativos de Usuarios, Empresas y Sucursales montan Administracion/Directorio con Inertia y Vue cuando INERTIA_ENABLED e INERTIA_ADMINISTRACION están en true y existe el cliente compilado. La segunda opción está desactivada por defecto y es independiente de INERTIA_FORMULARIOS. Ambos módulos comparten los límites INERTIA_USUARIOS_IDS e INERTIA_EMPRESAS_IDS. Las listas vacías permiten a todas las cuentas autorizadas de ese ámbito. Una configuración de identificadores inválida deshabilita el piloto.

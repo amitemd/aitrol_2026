@@ -1007,7 +1007,7 @@ fn mostrar_formulario(
         valores["email"] = json!(cuenta.correo);
     }
     valores["correo_protegido"] = json!(correo_protegido);
-    let html = formulario_html(
+    let mut html = formulario_html(
         id,
         &valores,
         identificacion_vinculada.as_deref(),
@@ -1016,6 +1016,9 @@ fn mostrar_formulario(
         error,
         titulo,
     );
+    if sesion.inertia_administracion {
+        super::vista::montar_administracion(&mut html, "Ficha", RUTA);
+    }
     sesion.pagina(db, titulo, CLAVE, &html)
 }
 

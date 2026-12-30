@@ -33,6 +33,10 @@
     let busquedaPendiente;
     let formRequest;
     let saving = false;
+    function estadoFicha(form, estado) {
+        if (!document.getElementById('aitrol-directorio') || !form?.matches('form[data-ajax-form]')) return;
+        window.dispatchEvent(new CustomEvent('aitrol:ficha', { detail: { form, estado } }));
+    }
     let opener;
 
     function notify(message, failure = false) {
@@ -219,6 +223,7 @@
             const form = dialog.ownerDocument.importNode(fetchedForm, true);
             form.querySelector(':scope > .card-header:not([data-ajax-conservar-cabecera])')?.remove();
             body.replaceChildren(form);
+            estadoFicha(form, 'abierta');
             window.aitrolPrepararGalerias?.(form);
             form.dispatchEvent(new Event('aitrol:form-ready', { bubbles: true }));
             (form.querySelector('[autofocus]') || form.querySelector('input:not([type="hidden"]), select'))?.focus();
@@ -230,6 +235,7 @@
     async function save(form) {
         if (saving) return;
         saving = true;
+        estadoFicha(form, 'guardando');
         clearErrors(form);
         const buttons = [...form.querySelectorAll('button'), dialog.querySelector('.cliente-dialog-cerrar')];
         buttons.forEach((button) => { button.disabled = true; });
@@ -337,6 +343,7 @@
         } finally {
             buttons.forEach((button) => { button.disabled = false; });
             saving = false;
+            estadoFicha(form, 'fin');
         }
     }
 
@@ -438,6 +445,7 @@
     dialog.addEventListener('close', () => {
         if (dialog.open) return;
         formRequest?.abort();
+        estadoFicha(body.querySelector('form[data-ajax-form]'), 'cerrada');
         body.replaceChildren();
         if (host) dialogHome.append(dialog);
         if (opener?.isConnected) opener.focus({ preventScroll: true });

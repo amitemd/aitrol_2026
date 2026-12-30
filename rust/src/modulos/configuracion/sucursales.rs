@@ -231,10 +231,11 @@ async fn pagina(
                 let valores = invalido
                     .as_ref()
                     .map(|(datos, errores)| (datos, errores.as_slice()));
-                (
-                    titulo,
-                    vista::formulario_sucursal(titulo, registros.first(), valores),
-                )
+                let mut html = vista::formulario_sucursal(titulo, registros.first(), valores);
+                if nativo && piloto.permite_administracion(usuario, empresa) {
+                    vista::montar_administracion(&mut html, "Ficha", RUTA_SUCURSALES);
+                }
+                (titulo, html)
             }
         };
         let status = if invalido.is_some() {
