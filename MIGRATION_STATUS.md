@@ -1,5 +1,9 @@
 # Estado de la migración
 
+## Configuración compartida de Aitrol
+
+El ERP local comparte el archivo `.env` de la raíz entre PHP y Rust. El servicio nativo admite una ruta explícita en `AITROL_CONFIG_NATIVA`. En el VPS de pruebas se edita únicamente `/var/www/html/aitrol/.env`. La ruta `/etc/aitrol/rust.env` es un enlace simbólico al mismo archivo. El aviso de configuración de correo y pagos ahora distingue ambos casos. Los archivos de ejemplo y el piloto aislado no configuran el ERP.
+
 ## Inertia en administración y directorios comerciales · 29 de diciembre de 2026
 
 Las interfaces nuevas y las mejoras siguen el patrón Inertia con Vue y TypeScript. El servidor activo sigue siendo Rust nativo. La activación es gradual y conserva el HTML anterior cuando el módulo está desactivado.
@@ -59,15 +63,15 @@ El servicio lee `INERTIA_ENABLED=true` e `INERTIA_FORMULARIOS=true` al iniciar y
 
 La actualización requiere publicar el binario Rust y compilar el cliente con `npm --prefix resources/js/inertia ci` y `npm --prefix resources/js/inertia run build`. Las visitas Inertia con versión incompatible reciben una indicación de recarga completa. Se verificó el cliente compilado en Edge con respuestas simuladas y el script de tablas del proyecto. Queda la comprobación con sesión autenticada en el VPS.
 
-## Enlaces vencidos de PayPhone
+## Elección de transferencia o depósito
 
-El diálogo de transferencia comprueba el intento de PayPhone al abrirse. Con el vencimiento verificado, muestra la cuenta receptora aunque PayPhone siga sin resolver el cobro, siempre que la consulta no indique una transacción identificada o una confirmación en curso. Al recibir el comprobante, Aitrol registra una orden bancaria con referencia propia y conserva el intento de PayPhone en el historial. Si aparece un cobro tardío tras el cambio, queda por conciliar. Para generar otro enlace de PayPhone se sigue comprobando el cierre del intento anterior.
+El diálogo muestra la cuenta receptora y el formulario al elegir transferencia o depósito, incluso con un intento pendiente de PayPhone. Al recibir el comprobante, Aitrol guarda la orden bancaria con su propia referencia y registra en la misma transacción el cambio de medio del intento anterior. Si se confirma un cobro tardío, queda por conciliar. Los pagos ya confirmados para el alta continúan al registro de empresa.
 
-Pasaron 200 pruebas ordinarias y las integraciones de transferencia y registro en bases PostgreSQL descartables con PayPhone simulado. Se verificó el acceso a la cuenta receptora tras el vencimiento, la conservación del intento previo ante un envío inválido y el registro separado de un cobro tardío.
+Pasaron 200 pruebas ordinarias y las integraciones de registro y transferencia en PostgreSQL descartable. Se comprobó el formulario sin llamadas a PayPhone, la ruta anterior del modal, el aislamiento por cuenta, la conservación de la orden ante un envío inválido y la conciliación separada de un cobro tardío.
 
 ## Avisos y transferencias en el diálogo de pago
 
-El cambio de plan muestra el aviso de una orden abierta en el diálogo actual. Usa las alertas compartidas de Aitrol y su alternativa nativa. En **Pagar por transferencia o depósito**, el cliente consulta PayPhone, ve la cuenta receptora cuando corresponde, adjunta el comprobante y recibe la confirmación desde un diálogo sobre la misma vista. Los errores de validación conservan los campos y el archivo seleccionado. El panel se actualiza al cerrar la confirmación para reflejar el estado guardado.
+El cambio de plan muestra el aviso de una orden abierta en el diálogo actual. Usa las alertas compartidas de Aitrol y su alternativa nativa. En **Pagar por transferencia o depósito**, el cliente consulta la cuenta receptora, adjunta el comprobante y recibe la confirmación desde un diálogo sobre la misma vista. Los errores de validación conservan los campos y el archivo seleccionado. El panel se actualiza al cerrar la confirmación para reflejar el estado guardado.
 
 Pasaron 191 pruebas ordinarias de Rust y las integraciones de cambio de plan y transferencia en PostgreSQL 18.7 descartable con PayPhone simulado. En Edge local se verificó que el aviso, la consulta, el error con el archivo conservado y la confirmación se muestran en la vista actual. El diálogo bancario se probó también a 320 píxeles de ancho.
 

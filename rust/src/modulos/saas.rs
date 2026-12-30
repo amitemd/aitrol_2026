@@ -667,6 +667,7 @@ impl ResultadoPago {
             "cobro_en_revision" => "PayPhone informó un cobro después del cierre. Contacta al administrador para conciliarlo.",
             "vencido_revision" | "vencido_transferible" => vista::mensaje_vencido(&self.pago),
             "vencido_transferencia" => "El enlace venció y elegiste pagar por transferencia o depósito.",
+            "cambiado_transferencia" => "Elegiste pagar por transferencia o depósito. Consulta la orden bancaria en Mis empresas.",
             "review" => "El pago requiere revisión. Comprueba esta orden antes de volver a pagar.",
             "pending" if self.enlace.is_none() =>
                 "El enlace de pago ya no está disponible. Si PayPhone mantiene la orden pendiente, pide al administrador que la revise.",
@@ -689,7 +690,7 @@ impl ResultadoPago {
                 "contenido": vista::contenido_pago_payphone(&self.pago, puede_preparar, reintentar),
             })).into_response();
         }
-        if self.enlace.is_none() && (reintentar || en_revision || estado == "vencido_transferencia") {
+        if self.enlace.is_none() && (reintentar || en_revision || matches!(estado, "vencido_transferencia" | "cambiado_transferencia")) {
             return vista::aviso_revision_pago(idioma, &self.pago, mensaje, reintentar).into_response();
         }
         if let Some((ruta, _)) = siguiente {
@@ -719,7 +720,7 @@ fn procesar_pago(
     let mut enlace = None;
     if !matches!(pago.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cobro_en_revision")
         && let Some(remoto) = estado.registro.consultar(&pago, iniciar && !pago.vencido_por_revisar()
-            && !matches!(pago.estado.as_str(), "cerrado_revision" | "vencido" | "vencido_transferencia"))?
+            && !matches!(pago.estado.as_str(), "cerrado_revision" | "vencido" | "vencido_transferencia" | "cambiado_transferencia"))?
     {
         datos::aplicar(db, c, &pago, &remoto)?;
         pago = datos::pago(db, c, id)?;

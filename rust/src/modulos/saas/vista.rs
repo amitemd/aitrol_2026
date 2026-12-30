@@ -428,7 +428,7 @@ fn acciones_payphone(id: u64, puede_preparar: bool, seguimiento: bool) -> String
 pub(super) fn contenido_pago_payphone(p: &Pago, puede_preparar: bool, reintentar: bool) -> String {
     let mut condiciones = String::new();
     ficha_plan(&mut condiciones, &p.condiciones);
-    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido" | "vencido_transferencia") {
+    let acciones = if matches!(p.estado.as_str(), "pagado" | "aplicado" | "prueba" | "rejected" | "canceled" | "cerrado_revision" | "cobro_en_revision" | "vencido" | "vencido_transferencia" | "cambiado_transferencia") {
         String::new()
     } else {
         acciones_payphone(p.id, puede_preparar, p.admite_seguimiento())
@@ -606,6 +606,7 @@ pub(super) fn panel(
             "vencido_revision" => "Enlace vencido · cobro por revisar",
             "vencido_transferible" => "Enlace vencido · admite transferencia",
             "vencido_transferencia" => "Enlace vencido · cambió a transferencia",
+            "cambiado_transferencia" => "Cambió a transferencia",
             "cerrado_revision" => "Cerrado por revisión",
             "vencido" if p.id_pago.is_some() => "Enlace vencido · sin cobro detectado",
             "vencido" => "Orden reemplazada",
@@ -623,7 +624,7 @@ pub(super) fn panel(
         write!(html, "</td><td>{}</td><td>{estado}</td><td>", dinero(p.monto)).unwrap();
         if !matches!(
             p.estado.as_str(),
-            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia" | "cerrado_revision" | "cobro_en_revision" | "vencido"
+            "aplicado" | "pagado" | "prueba" | "rejected" | "canceled" | "transferencia" | "cerrado_revision" | "cobro_en_revision" | "vencido" | "vencido_transferencia" | "cambiado_transferencia"
         ) {
             write!(html,r#"<form method="post" action="/registro/pagos/{}/consultar"><button class="btn btn-sm btn-outline-secondary">Comprobar</button></form>"#,p.id).unwrap();
         }
@@ -678,7 +679,7 @@ pub(super) fn planes(
     }
     html.push_str("</div>");
     if !correo_disponible || !pasarela_disponible {
-        html.push_str(r#"<div class="alert alert-warning mt-3 mb-0"><strong>Configuración del servidor Rust</strong><p class="mb-2">Edita el perfil de Aitrol (<code>/etc/aitrol/rust.env</code> en la instalación Linux) con los datos de tus servicios.</p>"#);
+        html.push_str(r#"<div class="alert alert-warning mt-3 mb-0"><strong>Configuración del servidor Rust</strong><p class="mb-2">Configura los servicios en el archivo <code>.env</code> de la raíz del proyecto. Si el servidor usa un perfil separado, revisa la ruta indicada por <code>AITROL_CONFIG_NATIVA</code>.</p>"#);
         if !correo_disponible {
             html.push_str(r#"<p class="mb-2"><strong>Correo:</strong> para Microsoft 365, configura <code>MAIL_MAILER=microsoft-graph</code>, <code>MAIL_FROM_ADDRESS</code>, <code>MICROSOFT_GRAPH_TENANT_ID</code>, <code>MICROSOFT_GRAPH_CLIENT_ID</code> y <code>MICROSOFT_GRAPH_CLIENT_SECRET</code>. Usa <code>MICROSOFT_GRAPH_SENDER_USER_ID</code> si el buzón tiene un identificador distinto de la dirección remitente.</p>
             <p class="mb-2">Para otros proveedores usa <code>MAIL_MAILER=smtp</code> con los datos SMTP, o <code>MAIL_MAILER=sendmail</code> con un servicio local.</p>"#);
