@@ -1,5 +1,11 @@
 # Estado de la migración
 
+## Contrato del pago de registro con la pasarela
+
+El ERP envía el documento como texto, su tipo fiscal, la referencia del registro y los importes del plan en centavos. La pasarela puede completar los datos de facturación que falten en su pantalla de cobro. El ERP consulta por referencia antes de crear una orden y valida el origen y el identificador del enlace antes de abrirlo.
+
+La colección de Registro también cubre suscripciones explícitas. El ERP sigue aplicando el pago inicial. Falta conciliar las renovaciones de la pasarela con la vigencia de la empresa y registrar sus cancelaciones en el ERP. Si la pasarela anuncia una mensualidad predeterminada, el ERP detiene un alta de cobro anual antes de crearla.
+
 ## Datos de contacto de Personas
 
 La ficha de cliente guarda dirección, teléfono y la ciudad del catálogo en `personas`. La consulta por cédula devuelve esos datos, incluido el nombre de la ciudad para autocompletar la factura en la pasarela. El esquema vigente ya contiene los tres campos.

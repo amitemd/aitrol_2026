@@ -72,6 +72,9 @@ impl Error {
             Self::Pasarela(gateway::Error::Dominio) => {
                 "El dominio configurado en Aitrol no coincide con el dominio de cobro de la pasarela."
             }
+            Self::Pasarela(gateway::Error::Frecuencia) => {
+                "La frecuencia de cobro de PayPhone no coincide con tu plan. Puedes pagar por transferencia si está disponible o pedir al administrador que revise la configuración de la pasarela."
+            }
             Self::Pasarela(gateway::Error::Inconsistente) => {
                 "La respuesta de la pasarela no corresponde a tu pedido. El pago requiere revisión."
             }
@@ -1122,13 +1125,82 @@ mod pruebas {
             }
             assert_eq!(metodo, "POST");
             assert_eq!(ruta, "/api/v1/payments");
-            assert_eq!(cuerpo.unwrap()["amount"], 1000);
-            (201, creada.clone())
+            assert_eq!(cuerpo.unwrap(), &json!({
+                "reference": "referencia", "amount": 1000, "amountWithTax": 0, "tax": 0,
+                "currency": "USD", "description": "Plan Aitrol (mensual)", "payment_method": "redirect",
+                "prefill_customer": true, "customer": {"email": "prueba@example.invalid", "document": "1790000000001"},
+                "billing": {"tipo_documento": "04"}, "metadata": {"registro_id": 1},
+            }));
+            (202, creada.clone())
         }));
         assert_eq!(
             config.consultar(&p, true).unwrap().unwrap().estado,
             "created"
         );
+    }
+
+    #[test]
+    fn pago_del_registro_protege_la_frecuencia_anual_y_valida_la_url_del_checkout() {
+        let mut config = pasarela();
+        let pago = datos::Pago {
+            id: 10,
+            solicitud: 3,
+            codigo_plan: "anual".into(),
+            referencia: "registro-anual".into(),
+            monto: 11500,
+            gravado: 10000,
+            impuesto: 1500,
+            correo: "cliente@example.invalid".into(),
+            modo: "live".into(),
+            id_pago: None,
+            estado: "created".into(),
+            meses: 12,
+            ruc: "0123456782".into(),
+            condiciones: Default::default(),
+            prueba_hasta: None,
+        };
+        let id = "0123456789abcdef0123456789abcdef";
+        let creada = respuesta(&pago, id, "created", 0);
+        for mensual_por_defecto in [true, false] {
+            let creada = creada.clone();
+            config.simulador = Some(std::sync::Arc::new(move |metodo, ruta, cuerpo| match (metodo, ruta) {
+                ("GET", "/api/v1/payments/reference/registro-anual") => (404, json!({})),
+                ("GET", "/api/v1/integration") => (200, json!({
+                    "mode": "live", "mode_matches": true, "provider": "payphone", "currency": "USD",
+                    "demo": false, "response_url": "https://registro.example.invalid/return",
+                    "monthly_recurrence": {"default": mensual_por_defecto}
+                })),
+                ("POST", "/api/v1/payments") => {
+                    assert!(!mensual_por_defecto);
+                    assert_eq!(cuerpo.unwrap()["description"], "Plan Aitrol (anual)");
+                    assert_eq!(cuerpo.unwrap()["billing"]["tipo_documento"], "05");
+                    (201, creada.clone())
+                }
+                _ => panic!("Operación inesperada de la pasarela"),
+            }));
+            let resultado = config.consultar(&pago, true);
+            if mensual_por_defecto {
+                assert!(matches!(resultado, Err(gateway::Error::Frecuencia)));
+            } else {
+                assert_eq!(resultado.unwrap().unwrap().url, Some(format!("https://registro.example.invalid/pay/{id}")));
+            }
+        }
+
+        let mut respuesta_anual = creada;
+        let url_anual = format!("https://registro.example.invalid/suscribir/{id}");
+        respuesta_anual["payment_url"] = json!(url_anual);
+        respuesta_anual["subscription"] = json!({"id": id, "frequency": "yearly", "cycles": null});
+        config.simulador = Some(std::sync::Arc::new(move |metodo, ruta, _| {
+            assert_eq!((metodo, ruta), ("GET", "/api/v1/payments/reference/registro-anual"));
+            (200, respuesta_anual.clone())
+        }));
+        assert_eq!(config.consultar(&pago, true).unwrap().unwrap().url.as_deref(), Some(url_anual.as_str()));
+
+        let mut respuesta_mensual = respuesta(&pago, id, "created", 0);
+        respuesta_mensual["subscription"] = json!({"id": id, "frequency": "monthly", "cycles": null});
+        config.simulador = Some(std::sync::Arc::new(move |_, _, _| (200, respuesta_mensual.clone())));
+        assert!(matches!(config.consultar(&pago, true), Err(gateway::Error::Frecuencia)));
+        assert_eq!(config.consultar(&pago, false).unwrap().unwrap().estado, "created");
     }
 
     #[tokio::test]

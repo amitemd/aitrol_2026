@@ -1,5 +1,13 @@
 # Matriz de paridad HTTP
 
+## Contrato del pago de registro con la pasarela
+
+La colección y el ERP comparten la comprobación de integración, la creación de pagos, la consulta por ID o referencia y la verificación de PayPhone. El enlace recurrente se acepta cuando pertenece a la orden y su frecuencia coincide con la vigencia del plan. La pasarela gestiona por separado la consulta de suscripciones, las facturas, las cancelaciones y los reversos.
+
+Los cuatro cuerpos de Postman se probaron localmente en la pasarela con SQLite en memoria y datos ficticios. Se verificaron alta anual, mensual, anual con datos reducidos y 12 mensualidades, junto con la recuperación de la misma orden al repetir la referencia. Pasaron las pruebas locales de recurrencia, borradores de factura, facturas y reversos. Las pruebas Rust del módulo comprobaron el cuerpo de creación, los enlaces y el rechazo de un cobro anual con frecuencia mensual.
+
+El registro guiado pasó en PostgreSQL descartable con pasarela y correo simulados, desde la verificación de la cuenta hasta la confirmación del pago y el alta de la empresa.
+
 ## Datos de contacto de Personas
 
 `POST /api/v1/personas/consultar` devuelve `direccion`, `telefono` y `ciudad` en Rust y Laravel. La ciudad se obtiene mediante `personas.id_ciudad` y se devuelve como `null` cuando la ficha no tiene ciudad. El comando `consultar-persona` reutiliza la consulta nativa. La ruta de consulta conserva el alcance `personas:leer` y el requisito de administración global.

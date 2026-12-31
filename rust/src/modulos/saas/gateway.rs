@@ -26,6 +26,7 @@ pub(super) enum Error {
     Inconsistente,
     Ambiente,
     Dominio,
+    Frecuencia,
 }
 
 impl Configuracion {
@@ -169,6 +170,10 @@ impl Configuracion {
     }
 
     pub(super) fn comprobar_conexion(&self) -> Result<bool, Error> {
+        Ok(self.integracion()?["return_configured"] == true)
+    }
+
+    fn integracion(&self) -> Result<Value, Error> {
         let (codigo, d) = self.pedir("GET", "/api/v1/integration", None, &self.modo)?;
         if codigo != 200 {
             return Err(Error::Servicio);
@@ -184,7 +189,7 @@ impl Configuracion {
         if d["response_url"] != format!("{}/return", self.origen) {
             return Err(Error::Dominio);
         }
-        Ok(d["return_configured"] == true)
+        Ok(d)
     }
 
     pub(super) fn consultar(
@@ -202,10 +207,27 @@ impl Configuracion {
             if !iniciar {
                 return Ok(None);
             }
-            let cuerpo = json!({"reference":pago.referencia,"amount":pago.monto,"amountWithTax":pago.gravado,"tax":pago.impuesto,"currency":"USD","description":"Plan Aitrol","payment_method":"redirect","customer":{"email":pago.correo,"document":pago.ruc}});
+            if pago.meses == 12 && self.integracion()?["monthly_recurrence"]["default"] == true {
+                return Err(Error::Frecuencia);
+            }
+            let descripcion = if pago.meses == 12 { "Plan Aitrol (anual)" } else { "Plan Aitrol (mensual)" };
+            let tipo = if pago.ruc.len() == 13 { "04" } else { "05" };
+            let cuerpo = json!({
+                "reference": pago.referencia,
+                "amount": pago.monto,
+                "amountWithTax": pago.gravado,
+                "tax": pago.impuesto,
+                "currency": "USD",
+                "description": descripcion,
+                "payment_method": "redirect",
+                "prefill_customer": true,
+                "customer": {"email": pago.correo, "document": pago.ruc},
+                "billing": {"tipo_documento": tipo},
+                "metadata": {"registro_id": pago.solicitud},
+            });
             (codigo, d) = self.pedir("POST", "/api/v1/payments", Some(&cuerpo), &pago.modo)?;
         }
-        if codigo != 200 && codigo != 201 {
+        if !matches!(codigo, 200 | 201 | 202) {
             return Err(if codigo == 409 {
                 Error::Ambiente
             } else {
@@ -213,6 +235,12 @@ impl Configuracion {
             });
         }
         let confirmacion = self.comprobar(pago, &d)?;
+        if iniciar && confirmacion.url.is_some() && !d["subscription"].is_null() {
+            let esperada = if pago.meses == 12 { "yearly" } else { "monthly" };
+            if d["subscription"]["frequency"] != esperada {
+                return Err(Error::Frecuencia);
+            }
+        }
         if (!iniciar || confirmacion.url.is_none())
             && matches!(confirmacion.estado.as_str(), "pending" | "review")
         {
@@ -262,9 +290,14 @@ impl Configuracion {
         if estado == "paid" && (transaccion.is_none() || d["confirmed_at"].as_str().is_none()) {
             return Err(Error::Inconsistente);
         }
+        let enlace_suscripcion = d["subscription"]["id"] == id
+            && matches!(d["subscription"]["frequency"].as_str(), Some("monthly" | "yearly"));
         let url = d["payment_url"]
             .as_str()
-            .filter(|s| *s == format!("{}/pay/{id}", self.origen))
+            .filter(|s| {
+                *s == format!("{}/pay/{id}", self.origen)
+                    || (enlace_suscripcion && *s == format!("{}/suscribir/{id}", self.origen))
+            })
             .map(str::to_owned);
         if d["payment_url"].as_str().is_some() && url.is_none() {
             return Err(Error::Inconsistente);
