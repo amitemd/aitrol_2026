@@ -1,5 +1,11 @@
 # Matriz de paridad HTTP
 
+## Datos de contacto de Personas
+
+`POST /api/v1/personas/consultar` devuelve `direccion`, `telefono` y `ciudad` en Rust y Laravel. La ciudad se obtiene mediante `personas.id_ciudad` y se devuelve como `null` cuando la ficha no tiene ciudad. El comando `consultar-persona` reutiliza la consulta nativa. La ruta de consulta conserva el alcance `personas:leer` y el requisito de administración global.
+
+En PostgreSQL descartable se dio de alta un cliente y se recuperaron los tres campos por la API de Personas. Cinco pruebas de Laravel pasaron en SQLite en memoria, incluidas la recuperación de los datos de contacto, una ficha sin ciudad y las comprobaciones de acceso. Las pruebas locales de la pasarela comprobaron el autocompletado de contacto en el borrador de factura. La instancia descartable de MariaDB se detuvo antes de aceptar conexiones y su comprobación quedó pendiente.
+
 ## Conversación de Faustito con Vicky
 
 | Flujo | Alcance |

@@ -25,6 +25,7 @@ final class PersonaResource extends JsonResource
             'primer_apellido' => $this->primer_apellido,
             'segundo_apellido' => $this->segundo_apellido,
             'direccion' => $this->direccion,
+            'ciudad' => $this->ciudad,
             'fecha_nacimiento' => $this->fecha_nacimiento?->toDateString(),
             'email' => $this->email,
             'telefono' => $this->telefono,

@@ -1,5 +1,9 @@
 # Estado de la migración
 
+## Datos de contacto de Personas
+
+La ficha de cliente guarda dirección, teléfono y la ciudad del catálogo en `personas`. La consulta por cédula devuelve esos datos, incluido el nombre de la ciudad para autocompletar la factura en la pasarela. El esquema vigente ya contiene los tres campos.
+
 ## Conversación de Faustito con Vicky
 
 Faustito consulta Vicky desde el modal existente. Acepta preguntas en palabras propias, comprueba los avisos reconocidos al abrir la ayuda y mantiene el tema anterior para preguntas breves de seguimiento. La conversación se limpia al cerrar el modal o cambiar de pestaña del ERP. Las comprobaciones automáticas envían el tema del aviso. Las preguntas escritas usan la sesión y los permisos de la empresa activa.

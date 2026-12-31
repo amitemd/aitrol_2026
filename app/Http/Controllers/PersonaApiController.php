@@ -38,8 +38,11 @@ final class PersonaApiController extends Controller
             return response()->json($respuesta)->header('Cache-Control', 'private, no-store');
         }
 
-        $persona = Persona::query()->where('identificacion', $datos['identificacion'])
-            ->where('id_tipo_identificacion', TipoIdentificacion::Cedula->idCatalogo())
+        $persona = Persona::query()
+            ->leftJoin('ciudades', 'ciudades.id', '=', 'personas.id_ciudad')
+            ->select('personas.*', 'ciudades.nombre as ciudad')
+            ->where('personas.identificacion', $datos['identificacion'])
+            ->where('personas.id_tipo_identificacion', TipoIdentificacion::Cedula->idCatalogo())
             ->first();
 
         if ($persona === null) {

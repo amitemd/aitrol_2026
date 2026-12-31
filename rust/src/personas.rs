@@ -1,7 +1,9 @@
 use std::io::{self, Read, Write};
 
-use mysql::{Conn, prelude::Queryable};
+use mysql::Conn;
 use serde_json::{Value, json};
+
+use crate::persistencia::Consulta;
 
 pub fn consultar(entrada: impl Read, salida: impl Write) -> io::Result<()> {
     let mut datos = Vec::new();
@@ -13,30 +15,31 @@ pub fn consultar(entrada: impl Read, salida: impl Write) -> io::Result<()> {
     let cedula = cedula(&solicitud)?;
     let mut conexion = Conn::new(crate::preferencias_mysql::opciones(&solicitud["base"])?)
         .map_err(error_consulta)?;
-    let persona = buscar(&mut conexion, cedula)?;
+    let persona = buscar(&mut conexion, cedula).map_err(error_consulta)?;
     serde_json::to_writer(salida, &json!({"data": persona}))?;
     Ok(())
 }
 
-fn buscar(conexion: &mut Conn, cedula: &str) -> io::Result<Option<Value>> {
-    let resultado: Option<String> = conexion
-        .exec_first(
-            "SELECT JSON_OBJECT(
-            'identificacion', identificacion, 'tipo_identificacion', 'cedula',
-            'nombres', nombre, 'apellidos', apellido,
-            'primer_nombre', primer_nombre, 'segundo_nombre', segundo_nombre,
-            'primer_apellido', primer_apellido, 'segundo_apellido', segundo_apellido,
-            'direccion', direccion, 'fecha_nacimiento', DATE_FORMAT(fecha_nacimiento, '%Y-%m-%d'),
-            'email', email, 'telefono', telefono, 'celular', celular
-        ) FROM personas WHERE identificacion = ? AND id_tipo_identificacion = 1 LIMIT 1",
-            (cedula,),
-        )
-        .map_err(error_consulta)?;
+pub(crate) fn buscar(conexion: &mut impl Consulta, cedula: &str) -> mysql::Result<Option<Value>> {
+    let objeto = conexion.sql("JSON_OBJECT", "json_build_object");
+    let fecha = conexion.sql("DATE_FORMAT(p.fecha_nacimiento, '%Y-%m-%d')", "CAST(p.fecha_nacimiento AS TEXT)");
+    let resultado: Option<String> = conexion.exec_first(
+        format!("SELECT {objeto}(
+            'identificacion', p.identificacion, 'tipo_identificacion', 'cedula',
+            'nombres', p.nombre, 'apellidos', p.apellido,
+            'primer_nombre', p.primer_nombre, 'segundo_nombre', p.segundo_nombre,
+            'primer_apellido', p.primer_apellido, 'segundo_apellido', p.segundo_apellido,
+            'direccion', p.direccion, 'ciudad', c.nombre, 'fecha_nacimiento', {fecha},
+            'email', p.email, 'telefono', p.telefono, 'celular', p.celular
+        ) FROM personas p LEFT JOIN ciudades c ON c.id = p.id_ciudad
+        WHERE p.identificacion = ? AND p.id_tipo_identificacion = 1"),
+        (cedula,),
+    )?;
 
     resultado
         .map(|fila| serde_json::from_str(&fila))
         .transpose()
-        .map_err(io::Error::from)
+        .map_err(|error| mysql::Error::IoError(io::Error::from(error)))
 }
 
 fn cedula(solicitud: &Value) -> io::Result<&str> {
@@ -57,6 +60,7 @@ fn error_consulta(_: mysql::Error) -> io::Error {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use mysql::prelude::Queryable;
 
     #[test]
     fn exige_una_cedula_en_texto_y_conserva_el_cero_inicial() {
@@ -85,19 +89,21 @@ mod pruebas {
             id_tipo_identificacion INT, identificacion VARCHAR(30), nombre VARCHAR(50),
             apellido VARCHAR(50), primer_nombre VARCHAR(50), segundo_nombre VARCHAR(50),
             primer_apellido VARCHAR(50), segundo_apellido VARCHAR(50), direccion VARCHAR(50),
-            fecha_nacimiento DATE, email VARCHAR(50), telefono VARCHAR(30), celular VARCHAR(30)
+            fecha_nacimiento DATE, email VARCHAR(50), telefono VARCHAR(30), celular VARCHAR(30), id_ciudad BIGINT
         )",
             )
             .unwrap();
-        conexion.query_drop("INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, fecha_nacimiento)
-            VALUES (1, '0123456789', 'Ana', '2000-01-02'), (3, '1234567890', 'Otro', NULL)").unwrap();
+        conexion.query_drop("CREATE TEMPORARY TABLE ciudades (id BIGINT PRIMARY KEY, nombre VARCHAR(120))").unwrap();
+        conexion.query_drop("INSERT INTO ciudades (id, nombre) VALUES (3, 'Cuenca')").unwrap();
+        conexion.query_drop("INSERT INTO personas (id_tipo_identificacion, identificacion, nombre, fecha_nacimiento, id_ciudad)
+            VALUES (1, '0123456789', 'Ana', '2000-01-02', 3), (3, '1234567890', 'Otro', NULL, NULL)").unwrap();
         let persona = buscar(&mut conexion, "0123456789").unwrap().unwrap();
         assert_eq!(
             persona,
             json!({
                 "identificacion": "0123456789", "tipo_identificacion": "cedula",
                 "nombres": "Ana", "apellidos": null, "primer_nombre": null, "segundo_nombre": null,
-                "primer_apellido": null, "segundo_apellido": null, "direccion": null,
+                "primer_apellido": null, "segundo_apellido": null, "direccion": null, "ciudad": "Cuenca",
                 "fecha_nacimiento": "2000-01-02", "email": null, "telefono": null, "celular": null
             })
         );

@@ -2797,6 +2797,11 @@ async fn registro_activos_y_directorios_api_en_postgresql() {
     let vendedor=insertar_id(&mut db,"INSERT INTO users(id_empresa,name,email,password,is_admin,activo) VALUES (?,'Vendedor de prueba',?,'prueba',TRUE,TRUE)",(propia,format!("cotizaciones-{propia}@example.invalid"))).unwrap();
     let ventas_token=token(&mut db,propia,vendedor,json!(["ventas:leer","ventas:escribir"]),"ventas");
     let terceros_token=token(&mut db,propia,vendedor,json!(["ventas:escribir","clientes:escribir"]),"terceros");
+    let administrador_global = insertar_id(&mut db,
+        "INSERT INTO users(id_empresa,name,email,password,is_admin,is_admin_global,activo)
+         VALUES (?,'Integración Personas',?,'prueba',TRUE,TRUE,TRUE)",
+        (propia, format!("personas-{pid}@example.invalid"))).unwrap();
+    let personas_token = token(&mut db, propia, administrador_global, json!(["personas:leer"]), "personas");
     let (hoy,anio)=infraestructura::fecha(&mut db).unwrap();let inicio=format!("{anio}-01-01");let fin=format!("{anio}-12-31");
     let periodo=insertar_id(&mut db,"INSERT INTO co_periodos(id_empresa,nombre,desde,hasta) VALUES (?,'Período de prueba',?,?)",(propia,&inicio,&fin)).unwrap();
     let cuenta=|db:&mut Conexion,codigo:&str,clase:&str,efectivo:bool|insertar_id(db,"INSERT INTO co_cuentas(id_empresa,codigo,nombre,clase,auxiliar,activo,efectivo) VALUES (?,?,?,?,TRUE,TRUE,?)",(propia,codigo,codigo,clase,efectivo)).unwrap();
@@ -2813,7 +2818,8 @@ async fn registro_activos_y_directorios_api_en_postgresql() {
     let mut estado=pruebas::estado_prueba();estado.base=base.clone();
     let cookie=emitir_sesion(&estado,&HeaderMap::new(),admin,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
     let cookie_externa=emitir_sesion(&estado,&HeaderMap::new(),externo,false).headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
-    let app=crate::modulos::activos_fijos::rutas().merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::proveedores::rutas()).merge(crate::modulos::comercial::http::rutas()).with_state(estado);
+    let app=crate::modulos::activos_fijos::rutas().merge(crate::modulos::clientes::http::rutas()).merge(crate::modulos::proveedores::rutas()).merge(crate::modulos::comercial::http::rutas())
+        .merge(crate::modulos::configuracion::importaciones::rutas()).with_state(estado);
     let socket=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let direccion=socket.local_addr().unwrap();
     let servidor=tokio::spawn(async move{axum::serve(socket,app).await.unwrap()});
     tokio::task::spawn_blocking(move||{
@@ -3039,9 +3045,16 @@ async fn registro_activos_y_directorios_api_en_postgresql() {
         api("POST",api_vincular,&ventas_token,datos_cliente.clone(),403);
         let vinculado=api("POST",api_vincular,&terceros_token,datos_cliente,200)["data"].clone();
         assert_eq!(vinculado["id"],nuevo);assert_eq!(vinculado["nombre"],"Tercero Prueba");
-        let alta=json!({"tipo_identificacion":"pasaporte","identificacion":format!("NUEVO{pid}"),"nombre":"Nueva ficha","email":"nueva@example.invalid","ciudad":"Guayaquil"});
+        let cedula = format!("092{pid:07}");
+        let ciudad = db.exec_first::<u64,_>("SELECT id FROM ciudades WHERE nombre='Guayaquil' ORDER BY id LIMIT 1",()).unwrap().unwrap();
+        let alta=json!({"tipo_identificacion":"cedula","identificacion":cedula,"nombre":"Nueva ficha","email":"nueva@example.invalid",
+            "ciudad":"Guayaquil","id_ciudad":ciudad,"direccion":"Av. de prueba 123","telefono":"0987654321"});
         let nuevo_api=api("POST",api_vincular,&terceros_token,alta.clone(),200)["data"].clone();
         assert_eq!(nuevo_api["nombre"],"Nueva ficha");assert_eq!(nuevo_api["ciudad"],"Guayaquil");assert_eq!(api("POST",api_vincular,&terceros_token,alta,200)["data"]["id"],nuevo_api["id"]);
+        let contacto_persona = api("POST", "/api/v1/personas/consultar", &personas_token, json!({"identificacion":cedula}), 200);
+        assert_eq!(contacto_persona["data"]["ciudad"], "Guayaquil");
+        assert_eq!(contacto_persona["data"]["direccion"], "Av. de prueba 123");
+        assert_eq!(contacto_persona["data"]["telefono"], "0987654321");
         let ruta_proveedor="/compras/documentos/proveedores/vincular-persona";
         web("POST",ruta_proveedor,&sesion,json!({"persona":persona_nueva,"importacion_compra":"b41fa89b-5e7e-43fa-b0f8-838dd83ab66b"}),422);
         let nuevo_proveedor=web("POST",ruta_proveedor,&sesion,seleccion.clone(),200)["data"]["id"].as_u64().unwrap();

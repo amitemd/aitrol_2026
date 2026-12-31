@@ -156,24 +156,12 @@ pub async fn consultar(
             return Ok(StatusCode::FORBIDDEN.into_response());
         }
         if !autorizar_frecuencia(true, usuario) { return Ok(StatusCode::TOO_MANY_REQUESTS.into_response()); }
-        let fecha = db.sql("CAST(fecha_nacimiento AS CHAR)", "CAST(fecha_nacimiento AS TEXT)");
-        let persona: Option<(String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>,
-            Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = db.exec_first(
-            format!("SELECT nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido,
-                         direccion, {fecha}, email, telefono, celular FROM personas WHERE id_tipo_identificacion = 1 AND identificacion = ?"),
-            (&cedula,),
-        )?;
+        let persona = crate::personas::buscar(&mut db, &cedula)?;
         db.exec_drop(&format!("UPDATE personal_access_tokens SET last_used_at = {marca} WHERE id = ?"), (id,))?;
-        let Some((nombre, apellido, primer_nombre, segundo_nombre, primer_apellido, segundo_apellido, direccion,
-            fecha_nacimiento, email, telefono, celular)) = persona else {
+        let Some(persona) = persona else {
             return Ok(aviso(StatusCode::NOT_FOUND, "No se encontró una persona con esa cédula."));
         };
-        Ok::<_, mysql::Error>(json_privado(StatusCode::OK, json!({"data": {
-            "identificacion": cedula, "tipo_identificacion": "cedula", "nombres": nombre, "apellidos": apellido,
-            "primer_nombre": primer_nombre, "segundo_nombre": segundo_nombre, "primer_apellido": primer_apellido,
-            "segundo_apellido": segundo_apellido, "direccion": direccion, "fecha_nacimiento": fecha_nacimiento,
-            "email": email, "telefono": telefono, "celular": celular
-        }})))
+        Ok::<_, mysql::Error>(json_privado(StatusCode::OK, json!({"data": persona})))
     }).await;
     resultado.ok().and_then(Result::ok).unwrap_or_else(|| {
         aviso(
